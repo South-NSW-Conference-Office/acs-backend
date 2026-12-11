@@ -3,6 +3,25 @@ const User = require('../models/User');
 const hierarchicalAuthService = require('./hierarchicalAuthService');
 const { isObjectIdHex } = require('../utils/objectId');
 
+// The user's active membership of a team. teamAssignments[].teamId is a Team
+// document once authenticateToken has populated it, so compare ids, never
+// `teamId.toString()`: on a document that is the whole object, and it matched
+// nothing.
+const activeMembership = (user, teamId) =>
+  (user?.teamAssignments || []).find(
+    (assignment) =>
+      assignment.status === 'active' &&
+      String(assignment.teamId?._id ?? assignment.teamId) === String(teamId)
+  );
+
+// Leads the team: the leader it names, or an active leader by assignment (as
+// authorizeWithTeam and /api/assignments count them). Only leaderId counted, so
+// a leader by assignment, the usual case, could not edit their own team or its
+// members.
+const leadsTeam = (team, user) =>
+  team.leaderId?.toString() === user._id.toString() ||
+  activeMembership(user, team._id)?.role === 'leader';
+
 class TeamService {
   /**
    * Create a new team
@@ -78,10 +97,7 @@ class TeamService {
       'update'
     );
 
-    if (
-      !hasPermission &&
-      team.leaderId?.toString() !== updatedBy._id.toString()
-    ) {
+    if (!hasPermission && !leadsTeam(team, updatedBy)) {
       throw new Error('Insufficient permissions to update this team');
     }
 
@@ -209,7 +225,7 @@ class TeamService {
         'update'
       );
 
-    const isTeamLeader = team.leaderId?.toString() === addedBy._id.toString();
+    const isTeamLeader = leadsTeam(team, addedBy);
 
     if (!hasChurchPermission && !isTeamLeader) {
       throw new Error('Insufficient permissions to add members to this team');
@@ -239,7 +255,7 @@ class TeamService {
         'update'
       );
 
-    const isTeamLeader = team.leaderId?.toString() === removedBy._id.toString();
+    const isTeamLeader = leadsTeam(team, removedBy);
     const isSelfRemoval = userId === removedBy._id.toString();
 
     if (!hasChurchPermission && !isTeamLeader && !isSelfRemoval) {
@@ -318,10 +334,8 @@ class TeamService {
         'read'
       );
 
-    // Check if user is team member
-    const isMember = user.teamAssignments?.some(
-      (assignment) => assignment.teamId.toString() === teamId
-    );
+    // Check if user is an active member of the team
+    const isMember = Boolean(activeMembership(user, teamId));
 
     if (!hasChurchPermission && !isMember) {
       throw new Error('No permission to view this team');
@@ -364,7 +378,7 @@ class TeamService {
         'update'
       );
 
-    const isTeamLeader = team.leaderId?.toString() === updatedBy._id.toString();
+    const isTeamLeader = leadsTeam(team, updatedBy);
 
     if (!hasChurchPermission && !isTeamLeader) {
       throw new Error('Insufficient permissions to update member roles');
