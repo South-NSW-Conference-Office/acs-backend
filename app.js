@@ -5,6 +5,7 @@ const helmet = require('helmet');
 
 const logger = require('./services/loggerService');
 const { rejectQueryOperators } = require('./middleware/rejectQueryOperators');
+const { applyRateLimiters } = require('./middleware/rateLimiter');
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -155,6 +156,9 @@ app.use((req, res, next) => {
 
   next();
 });
+
+// Rate limits on sign-in and account recovery. Before the routes, or they never run.
+applyRateLimiters(app);
 
 // Routes
 const routes = [
