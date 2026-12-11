@@ -29,7 +29,7 @@ export default [
       'no-useless-escape': 'warn',
     },
   },
-  { files: ['lint/checks.mjs'], rules: { 'no-console': 'off' } },
+  { files: ['lint/checks.mjs', 'scripts/release-to-main.mjs'], rules: { 'no-console': 'off' } },
   // The one place that reads the super-admin flag and role.
   { files: ['services/authorizationService.js'], rules: { 'acs/super-admin-via-service': 'off' } },
   // The one home of sign-in and the super-admin gate.
