@@ -1,5 +1,4 @@
 const express = require('express');
-const authorizationService = require('../services/authorizationService');
 const router = express.Router();
 const { isObjectIdHex } = require('../utils/objectId');
 const { body, validationResult } = require('express-validator');
@@ -7,6 +6,15 @@ const ServiceEvent = require('../models/ServiceEvent');
 const Service = require('../models/Service');
 const { authenticateToken, authorize } = require('../middleware/auth');
 const asyncHandler = require('../utils/asyncHandler');
+// An event belongs to a service, so whoever may edit the service manages its
+// events, as with volunteer opportunities. These routes used to scope by the
+// churches of every team row on the caller, whatever its status, team role or
+// team, so a pending invitation in another union opened that church's events,
+// while a church's own admin who sat in no team was refused.
+const {
+  canManageServiceItems,
+  getServiceScopeQuery,
+} = require('../middleware/serviceAuth');
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {
@@ -58,31 +66,25 @@ router.get(
   authorize('services.manage'),
   asyncHandler(async (req, res) => {
     const { search, serviceId, dateFrom, dateTo, organizationId } = req.query;
-    const user = req.user;
 
     // Build query
     const query = {};
 
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
-
-    if (!isSuperAdmin) {
-      const churchIds = (user.teamAssignments || [])
-        .filter((a) => a.teamId && a.teamId.churchId)
-        .map((a) => a.teamId.churchId._id);
-
-      if (churchIds.length === 0) return res.json([]);
-
-      const serviceFilter = { churchId: { $in: churchIds }, status: 'active' };
-      if (organizationId) serviceFilter.churchId = organizationId;
-      const serviceIds = await Service.find(serviceFilter).select('_id');
-      query.service = { $in: serviceIds.map((s) => s._id) };
-    } else if (organizationId) {
-      const serviceIds = await Service.find({ churchId: organizationId }).select('_id');
-      query.service = { $in: serviceIds.map((s) => s._id) };
+    // Only the events of services the user may manage (all of them for a super
+    // admin), optionally narrowed to one church or one service. ?serviceId= used
+    // to replace the scope rather than narrow it.
+    const serviceFilters = [];
+    const scope = await getServiceScopeQuery(req.user);
+    if (organizationId) scope.churchId = organizationId;
+    if (Object.keys(scope).length > 0) {
+      const serviceIds = await Service.find(scope).distinct('_id');
+      serviceFilters.push({ service: { $in: serviceIds } });
     }
-
     if (serviceId) {
-      query.service = serviceId;
+      serviceFilters.push({ service: serviceId });
+    }
+    if (serviceFilters.length > 0) {
+      query.$and = serviceFilters;
     }
 
     if (dateFrom || dateTo) {
@@ -119,23 +121,9 @@ router.get(
   authenticateToken,
   authorize('services.manage'),
   asyncHandler(async (req, res) => {
-    const user = req.user;
-    const query = { status: 'active' };
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
+    const scope = await getServiceScopeQuery(req.user);
 
-    if (!isSuperAdmin) {
-      const churchIds = (user.teamAssignments || [])
-        .filter((a) => a.teamId && a.teamId.churchId)
-        .map((a) => a.teamId.churchId._id);
-
-      if (churchIds.length > 0) {
-        query.churchId = { $in: churchIds };
-      } else {
-        return res.json([]);
-      }
-    }
-
-    const services = await Service.find(query)
+    const services = await Service.find({ ...scope, status: 'active' })
       .select('name type churchId')
       .populate('churchId', 'name')
       .sort({ name: 1 });
@@ -154,7 +142,7 @@ router.get(
     const event = await ServiceEvent.findById(req.params.id)
       .populate({
         path: 'service',
-        select: 'name type churchId',
+        select: 'name type churchId teamId',
         populate: { path: 'churchId', select: 'name' },
       })
       .populate('createdBy', 'name email')
@@ -162,6 +150,12 @@ router.get(
 
     if (!event) {
       return res.status(404).json({ error: 'Event not found' });
+    }
+
+    if (!(await canManageServiceItems(req.user, event.service))) {
+      return res
+        .status(403)
+        .json({ error: 'Insufficient permissions for this event' });
     }
 
     res.json(event);
@@ -186,17 +180,10 @@ router.post(
     }
 
     const user = req.user;
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
-
-    if (!isSuperAdmin) {
-      const churchIds = (user.teamAssignments || [])
-        .filter((a) => a.teamId && a.teamId.churchId)
-        .map((a) => a.teamId.churchId._id.toString());
-      if (!churchIds.includes(service.churchId.toString())) {
-        return res
-          .status(403)
-          .json({ error: 'Insufficient permissions for this service' });
-      }
+    if (!(await canManageServiceItems(user, service))) {
+      return res
+        .status(403)
+        .json({ error: 'Insufficient permissions for this service' });
     }
 
     // Validate dates
@@ -255,17 +242,10 @@ router.put(
     }
 
     const user = req.user;
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
-
-    if (!isSuperAdmin) {
-      const churchIds = (user.teamAssignments || [])
-        .filter((a) => a.teamId && a.teamId.churchId)
-        .map((a) => a.teamId.churchId._id.toString());
-      if (!churchIds.includes(event.service.churchId.toString())) {
-        return res
-          .status(403)
-          .json({ error: 'Insufficient permissions for this event' });
-      }
+    if (!(await canManageServiceItems(user, event.service))) {
+      return res
+        .status(403)
+        .json({ error: 'Insufficient permissions for this event' });
     }
 
     const startDate = new Date(eventData.start);
@@ -308,24 +288,16 @@ router.delete(
   authorize('services.manage'),
   asyncHandler(async (req, res) => {
     const event = await ServiceEvent.findById(req.params.id)
-      .populate({ path: 'service', select: 'churchId' });
+      .populate({ path: 'service', select: 'teamId' });
 
     if (!event) {
       return res.status(404).json({ error: 'Event not found' });
     }
 
-    const user = req.user;
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
-
-    if (!isSuperAdmin) {
-      const churchIds = (user.teamAssignments || [])
-        .filter((a) => a.teamId && a.teamId.churchId)
-        .map((a) => a.teamId.churchId._id.toString());
-      if (!churchIds.includes(event.service.churchId.toString())) {
-        return res
-          .status(403)
-          .json({ error: 'Insufficient permissions for this event' });
-      }
+    if (!(await canManageServiceItems(req.user, event.service))) {
+      return res
+        .status(403)
+        .json({ error: 'Insufficient permissions for this event' });
     }
 
     await ServiceEvent.findByIdAndDelete(req.params.id);
