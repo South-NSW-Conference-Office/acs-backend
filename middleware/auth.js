@@ -145,6 +145,38 @@ const resolveOrgLevelPermissions = async (user) => {
   };
 };
 
+// A permission that only reads: `teams.read`, `team.view`, `church.view:own`.
+const isReadPermission = (permission) => {
+  const [, action = ''] = String(permission).split(':')[0].split('.');
+  return action === 'read' || action === 'view';
+};
+
+// The read permissions of the user's team role, as a role authorize() can stand
+// on when the user has no org-level role. Every team role reads the same things
+// (models/User.js getPermissionsForTeam), so the first active team speaks for
+// all, as it did before. Null role when the user is in no active team.
+const teamReadPermissions = async (user) => {
+  const first = (user.teamAssignments || []).find(
+    (assignment) => assignment.teamId && assignment.status === 'active'
+  );
+  if (!first) return { role: null, permissions: [] };
+
+  const teamId = first.teamId._id || first.teamId;
+  const team = await user.getPermissionsForTeam(teamId);
+  if (!team?.teamRole) return { role: null, permissions: [] };
+
+  return {
+    role: {
+      id: team.teamRole,
+      name: team.teamRole,
+      displayName: team.teamRole.charAt(0).toUpperCase() + team.teamRole.slice(1),
+      level: 'team',
+    },
+    permissions: team.permissions.filter(isReadPermission),
+    teamId,
+  };
+};
+
 const authorize = (requiredPermission = {}) => {
   return async (req, res, next) => {
     try {
@@ -170,49 +202,24 @@ const authorize = (requiredPermission = {}) => {
         return next();
       }
 
+      // An org-level role (union, conference or church) decides. A team role
+      // adds only its read permissions: it is scoped to its own team, and the
+      // routes that act on a team check it there (authorizeWithTeam). This took
+      // the first active team role as the user's global role instead, so a team
+      // leader's "teams.manage" passed authorize('teams.manage') on the
+      // system-wide team-type catalogue, and a church admin who also sat in a
+      // team as a plain member lost every church-admin permission.
+      const orgPermissions = await resolveOrgLevelPermissions(req.user);
+      const teamPermissions = await teamReadPermissions(req.user);
+
       let userPermissions = { role: null, permissions: [] };
-
-      // TEAM-CENTRIC AUTHORIZATION - Get permissions from team assignments
-      if (req.user.teamAssignments && req.user.teamAssignments.length > 0) {
-        // Use primary team or first active team for permissions
-        const primaryTeamAssignment = req.user.teamAssignments.find(
-          (assignment) => assignment.teamId && assignment.status === 'active'
-        );
-
-        if (primaryTeamAssignment) {
-          const teamPermissions = await req.user.getPermissionsForTeam(
-            primaryTeamAssignment.teamId._id || primaryTeamAssignment.teamId
-          );
-
-          if (teamPermissions && teamPermissions.teamRole) {
-            userPermissions = {
-              role: {
-                id: teamPermissions.teamRole,
-                name: teamPermissions.teamRole,
-                displayName:
-                  teamPermissions.teamRole.charAt(0).toUpperCase() +
-                  teamPermissions.teamRole.slice(1),
-                level: 'team',
-              },
-              permissions: teamPermissions.permissions,
-              teamId:
-                primaryTeamAssignment.teamId._id ||
-                primaryTeamAssignment.teamId,
-            };
-          }
-        }
-      }
-
-      // ORG-LEVEL FALLBACK - Resolve role from union/conference/church assignments
-      // when the user has no team assignments (e.g. a newly granted Church Admin
-      // who has not yet joined a team). Without this fallback, any org-level
-      // admin with zero team memberships gets 403 "No role assigned" from every
-      // route that uses authorize(), even if their org role grants the permission.
-      if (!userPermissions.role) {
-        const orgPermissions = await resolveOrgLevelPermissions(req.user);
-        if (orgPermissions.role) {
-          userPermissions = orgPermissions;
-        }
+      if (orgPermissions.role) {
+        userPermissions = {
+          ...orgPermissions,
+          permissions: [...new Set([...orgPermissions.permissions, ...teamPermissions.permissions])],
+        };
+      } else if (teamPermissions.role) {
+        userPermissions = teamPermissions;
       }
 
       if (!userPermissions.role) {

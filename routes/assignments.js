@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const UniversalAssignmentService = require('../services/universalAssignmentService');
-const UserService = require('../services/userService');
+const authorizationService = require('../services/authorizationService');
 const Team = require('../models/Team');
 const { authenticateToken } = require('../middleware/auth');
 const { NotFoundError } = require('../middleware/errorHandler');
@@ -38,8 +38,9 @@ router.post('/assign', async (req, res, next) => {
     // Check if requesting user has permission to assign to this team
     const hasPermission =
       await UniversalAssignmentService.validateAssignmentPermission(
-        req.user._id,
-        teamId
+        req.user,
+        teamId,
+        { role }
       );
 
     if (!hasPermission) {
@@ -86,7 +87,7 @@ router.delete('/remove', async (req, res, next) => {
     // Check permission
     const hasPermission =
       await UniversalAssignmentService.validateAssignmentPermission(
-        req.user._id,
+        req.user,
         teamId
       );
 
@@ -127,14 +128,15 @@ router.post('/move', async (req, res, next) => {
     // Validate permissions for both teams
     const fromPermission =
       await UniversalAssignmentService.validateAssignmentPermission(
-        req.user._id,
+        req.user,
         fromTeamId
       );
 
     const toPermission =
       await UniversalAssignmentService.validateAssignmentPermission(
-        req.user._id,
-        toTeamId
+        req.user,
+        toTeamId,
+        { role: newRole }
       );
 
     if (!fromPermission || !toPermission) {
@@ -186,8 +188,9 @@ router.post('/bulk-assign', async (req, res, next) => {
     // Check permission
     const hasPermission =
       await UniversalAssignmentService.validateAssignmentPermission(
-        req.user._id,
-        teamId
+        req.user,
+        teamId,
+        { role }
       );
 
     if (!hasPermission) {
@@ -221,9 +224,7 @@ router.post('/bulk-assign', async (req, res, next) => {
  */
 router.get('/assignable-teams', async (req, res, next) => {
   try {
-    const teams = await UniversalAssignmentService.getAssignableTeams(
-      req.user._id
-    );
+    const teams = await UniversalAssignmentService.getAssignableTeams(req.user);
 
     res.json({
       success: true,
@@ -244,11 +245,7 @@ router.get('/user/:userId', async (req, res, next) => {
     const { userId } = req.params;
 
     // Check if requesting user can access target user
-    const canAccess = await UserService.canUserAccessUser(
-      req.user._id,
-      userId,
-      req.user.permissions || {}
-    );
+    const canAccess = await authorizationService.canAccessUser(req.user, userId);
 
     if (!canAccess) {
       return res.status(403).json({
@@ -280,11 +277,7 @@ router.get('/team-suggestions/:userId', async (req, res, next) => {
     const { limit = 10, includeCurrentTeams = false } = req.query;
 
     // Check permission to view user
-    const canAccess = await UserService.canUserAccessUser(
-      req.user._id,
-      userId,
-      req.user.permissions || {}
-    );
+    const canAccess = await authorizationService.canAccessUser(req.user, userId);
 
     if (!canAccess) {
       return res.status(403).json({
@@ -330,8 +323,9 @@ router.post('/invite-to-team', async (req, res, next) => {
     // Check permission
     const hasPermission =
       await UniversalAssignmentService.validateAssignmentPermission(
-        req.user._id,
-        teamId
+        req.user,
+        teamId,
+        { role }
       );
 
     if (!hasPermission) {
@@ -368,12 +362,11 @@ router.get('/team/:teamId/members', async (req, res, next) => {
   try {
     const { teamId } = req.params;
 
-    // Check if user can access this team
-    const hasPermission =
-      await UniversalAssignmentService.validateAssignmentPermission(
-        req.user._id,
-        teamId
-      );
+    // Its managers and its own active members may read the list
+    const hasPermission = await UniversalAssignmentService.canViewTeamMembers(
+      req.user,
+      teamId
+    );
 
     if (!hasPermission) {
       return res.status(403).json({
@@ -407,17 +400,7 @@ router.get('/team/:teamId/members', async (req, res, next) => {
  */
 router.get('/accessible-teams', async (req, res, next) => {
   try {
-    const accessibleTeamIds = await UserService.getUserAccessibleTeams(
-      req.user._id
-    );
-
-    const teams = await Team.find({
-      _id: { $in: accessibleTeamIds },
-      isActive: true,
-    })
-      .populate('churchId', 'name')
-      .populate('leaderId', 'name email')
-      .sort({ name: 1 });
+    const teams = await UniversalAssignmentService.getAccessibleTeams(req.user);
 
     res.json({
       success: true,
