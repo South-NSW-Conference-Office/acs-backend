@@ -71,6 +71,7 @@ decides what comes back, and a filter on a missing path matches what MongoDB wou
 | An admin who could reach a super admin's account could delete it. The user roles endpoint was empty.                                                                                                                                                                                 | `userRolesAndDeleteGuard.test.js`     | e039cfe     |
 | A church admin saw no volunteer opportunities and could not create, edit or delete one.                                                                                                                                                                                              | `volunteerOpportunityScope.test.js`   | cdbaa6a     |
 | The admin story list answered 500, and its scoping would have shown every church's stories.                                                                                                                                                                                          | `adminStoriesScope.test.js`           | 2a4d16c     |
+| Anyone could set an invited admin's password without the emailed token: `{"token": {"$ne": null}}` reached `User.findOne` and matched a pending invitation. app.js now refuses any "$" key in a body or query.                                                                       | `rejectQueryOperators.test.js`        | this branch |
 
 ## Adding a rule
 

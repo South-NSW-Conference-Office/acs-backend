@@ -4,6 +4,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 
 const logger = require('./services/loggerService');
+const { rejectQueryOperators } = require('./middleware/rejectQueryOperators');
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -130,6 +131,9 @@ app.use((error, req, res, next) => {
   }
   next(error);
 });
+
+// A "$" key in a body or query string would reach mongoose as an operator.
+app.use(rejectQueryOperators);
 
 // Request logging middleware
 app.use((req, res, next) => {
