@@ -7,23 +7,22 @@
 # -----------------------------------------------------------------------------
 # acs-backend — CI/CD (Production)
 #
-# Migrated 2026-08-17 from kylevps (Genesis, amd64) to morpheus (NVIDIA GB10,
-# arm64) + a public front-door proxy stub on snswserver. See deploy/README.md.
-# kylevps is KEPT as a parallel fallback target (user request) while DNS
-# cutover is pending — build-and-push therefore produces a multi-arch
-# (amd64+arm64) manifest under one tag so both hosts pull their native image.
+#   build-and-push       : multi-arch (amd64+arm64) build on ubuntu-24.04-arm
+#                          (amd64 side via QEMU), push to GHCR as :latest and
+#                          :<7-char sha>.
+#   deploy-backend        : pull-only on morpheus via its self-hosted runner.
+#   deploy-backend-gcp    : "release <sha>" on the Google Cloud VM
+#                          adventist-apps-backend, over Tailscale, through a
+#                          forced-command gate (deploy/gcp/README.md).
+#   deploy-backend-legacy : pull-only on kylevps, the original target.
 #
-#   build-and-push     : multi-arch (amd64+arm64) build on ubuntu-24.04-arm
-#                         (amd64 side via QEMU), push to GHCR.
-#   deploy-backend      : pull-only, runs ON morpheus via its self-hosted
-#                         runner (arm64 image).
-#   deploy-api-proxy    : syncs the snswserver reverse-proxy stub that exposes
-#                         api.communityservices.org.au publicly (over
-#                         Tailscale to morpheus) — GitHub-hosted runner over
-#                         SSH, mirroring adventistpulse/morpheustools frontend.
-#   deploy-backend-legacy: pull-only on kylevps (amd64 image), the ORIGINAL
-#                         deploy target — kept running in parallel until DNS
-#                         cuts over and this job is removed.
+# Which production host gets releases is the repository variable
+# ACS_PRODUCTION_HOST:
+#   unset or morpheus : morpheus only (before the move to Google)
+#   both              : morpheus and Google (setup done, before the switch-over)
+#   gcp               : Google only (after the switch-over; morpheus is stopped
+#                       and must not be restarted by a release)
+# Any other value counts as morpheus.
 # -----------------------------------------------------------------------------
 
 name: Build and Deploy Docker (Production)
@@ -39,7 +38,7 @@ permissions:
 
 concurrency:
   group: deploy-production-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
@@ -88,6 +87,8 @@ jobs:
 
   deploy-backend:
     name: Deploy backend on morpheus (pull-only)
+    # Stops once production is on Google, so a release never restarts the old copy.
+    if: vars.ACS_PRODUCTION_HOST != 'gcp'
     needs: build-and-push
     runs-on: [self-hosted, morpheus]
     steps:
@@ -115,6 +116,54 @@ jobs:
       - name: Prune dangling images
         run: docker image prune -f
 
+
+  deploy-backend-gcp:
+    name: Deploy backend on the Google Cloud VM (release gate, over Tailscale)
+    if: github.ref == 'refs/heads/main' && (vars.ACS_PRODUCTION_HOST == 'gcp' || vars.ACS_PRODUCTION_HOST == 'both')
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    # Its secret and the Tailscale identity reach only jobs that pass the
+    # production environment's main-only branch rule.
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-acs-backend-gcp
+      cancel-in-progress: false
+    steps:
+      - name: Join the production tailnet
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.GCP_TAILSCALE_CLIENT_ID }}
+          audience: ${{ vars.GCP_TAILSCALE_AUDIENCE }}
+          tags: tag:acs-backend-deploy
+
+      - name: Release on the Google Cloud VM
+        env:
+          DEPLOY_KEY: ${{ secrets.ACS_GCP_DEPLOY_KEY }}
+          HOST_KEY: ${{ vars.GCP_BACKEND_SSH_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$HOST_KEY" ] || { echo "::error::Actions variable GCP_BACKEND_SSH_HOST_KEY is empty"; exit 1; }
+          [ -n "$DEPLOY_KEY" ] || { echo "::error::Secret ACS_GCP_DEPLOY_KEY is empty"; exit 1; }
+          # build-and-push tags the image with the 7-character commit sha.
+          TAG="${GITHUB_SHA::7}"
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # Pinned host key: refuse to talk to anything that isn't the VM.
+          echo "100.107.227.13 $HOST_KEY" > ~/.ssh/known_hosts
+          # Retry only when the connection itself fails (exit 255).
+          for i in 1 2 3; do
+            rc=0
+            ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 acs-deploy@100.107.227.13 "release $TAG" || rc=$?
+            [ "$rc" -ne 255 ] && break
+            echo "ssh connection failed (attempt $i), retrying in 20s"; sleep 20
+          done
+          exit "$rc"
 
   # Original deploy target, kept running in parallel as a fallback until DNS
   # cuts over to the new infra — remove this job once kylevps is

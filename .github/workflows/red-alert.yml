@@ -1,0 +1,52 @@
+# Opens one "<branch> is red" issue when the CI tests run after a merge to
+# staging or main fails, and comments on it while it stays open. A merge whose
+# tests fail would otherwise sit unseen until someone opens the Actions tab.
+#
+# Runs on GitHub's machines, never morpheus: it needs to write issues, and
+# morpheus runs PR code (lint/checks.mjs ci-runner-safe). It never checks out
+# code. A workflow_run workflow only starts from the default branch (main), so
+# this works once it has reached main.
+name: red-alert
+
+on:
+  workflow_run:
+    workflows: [CI tests]
+    types: [completed]
+    branches: [staging, main]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: red-alert
+  cancel-in-progress: false
+
+jobs:
+  open-issue:
+    name: Open or update the "<branch> is red" issue
+    if: >-
+      ${{ github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          TITLE: ${{ github.event.workflow_run.display_title }}
+        run: |
+          issue_title="${BRANCH} is red"
+          message="CI tests failed on ${BRANCH} after this merge: ${TITLE} (${COMMIT:0:8}). Run: ${RUN_URL}"
+          issue=$(gh issue list --state open --search "\"${issue_title}\" in:title" --json number,title \
+            --jq "map(select(.title == \"${issue_title}\"))[0].number // empty")
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$message"
+            exit 0
+          fi
+          gh issue create --title "$issue_title" --body "$message
+
+          Whoever merged the change that broke it fixes it with a new PR that says \`Closes #<this issue>\`. Until then, merge only that fix. If the run failed on a flaky test, re-run it and close this issue once it is green."

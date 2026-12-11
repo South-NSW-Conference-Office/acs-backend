@@ -21,7 +21,7 @@ class AuthorizationService {
     }
 
     // Check direct super admin flag
-    if (user.isSuperAdmin === true) {
+    if (this.hasSuperAdminFlag(user)) {
       return true;
     }
 
@@ -32,9 +32,29 @@ class AuthorizationService {
       ...(user.churchAssignments || []),
     ];
 
-    return allAssignments.some(
-      (assignment) => assignment.role && assignment.role.name === 'super_admin'
+    return allAssignments.some((assignment) =>
+      this.isSuperAdminRole(assignment.role)
     );
+  }
+
+  /**
+   * Whether a Role document is the super admin role (not whether a person is).
+   * @param {Object} role - Role document or populated role
+   * @returns {Boolean}
+   */
+  isSuperAdminRole(role) {
+    return Boolean(role) && role.name === 'super_admin';
+  }
+
+  /**
+   * Whether the stored isSuperAdmin flag is set. Only for code that grants,
+   * revokes or reports the flag itself. To decide access use isSuperAdmin(user),
+   * which also counts a super_admin role assignment.
+   * @param {Object} user - User object
+   * @returns {Boolean}
+   */
+  hasSuperAdminFlag(user) {
+    return Boolean(user) && user.isSuperAdmin === true;
   }
 
   /**

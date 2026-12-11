@@ -320,7 +320,7 @@ conferenceSchema.statics.findByTerritory = function (state) {
   return this.find({
     'territory.states': state,
     isActive: true,
-  }).populate('unionId', 'name code');
+  }).populate('unionId', 'name');
 };
 
 conferenceSchema.statics.getActiveConferences = function (unionId = null) {

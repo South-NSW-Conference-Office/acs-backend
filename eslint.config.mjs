@@ -1,0 +1,42 @@
+import js from '@eslint/js';
+import globals from 'globals';
+import { plugin, ruleConfig } from './lint/rules.mjs';
+
+export default [
+  { ignores: ['node_modules/**', 'logs/**', 'uploads/**', 'coverage/**'] },
+  js.configs.recommended,
+  {
+    files: ['**/*.js'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'commonjs',
+      globals: { ...globals.node, ...globals.jest },
+    },
+    plugins: { acs: plugin },
+    rules: ruleConfig,
+  },
+  {
+    files: ['**/*.mjs'],
+    languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: globals.node },
+  },
+  {
+    rules: {
+      'no-console': 'warn',
+      'no-unused-vars': ['warn', { caughtErrors: 'none' }],
+      'prefer-const': 'warn',
+      'no-var': 'warn',
+      'no-undef': 'error', // 3ae9066, see lint/BUG-RULES.md
+      'no-useless-escape': 'warn',
+    },
+  },
+  { files: ['lint/checks.mjs', 'scripts/release-to-main.mjs'], rules: { 'no-console': 'off' } },
+  // The one place that reads the super-admin flag and role.
+  { files: ['services/authorizationService.js'], rules: { 'acs/super-admin-via-service': 'off' } },
+  // The one home of sign-in and the super-admin gate.
+  { files: ['middleware/auth.js', 'services/authorizationService.js'], rules: { 'acs/auth-middleware-from-auth-js': 'off' } },
+  // Tests build fixtures and stub the sign-in middleware in jest.mock factories.
+  {
+    files: ['__tests__/**'],
+    rules: { 'acs/auth-middleware-from-auth-js': 'off', 'acs/super-admin-via-service': 'off' },
+  },
+];

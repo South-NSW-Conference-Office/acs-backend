@@ -1,13 +1,14 @@
 const express = require('express');
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 const { body, validationResult, query } = require('express-validator');
 const Conference = require('../models/Conference');
 const Union = require('../models/Union');
 const {
   authenticateToken,
-  authorizeHierarchical,
   requireSuperAdmin,
-} = require('../middleware/hierarchicalAuth');
+} = require('../middleware/auth');
+const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
+const authorizationService = require('../services/authorizationService');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 
@@ -15,7 +16,7 @@ const router = express.Router();
 
 // ─── Helper: Validate ObjectId param ──────────────────────────────
 function validateObjectId(req, res, next) {
-  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+  if (!isObjectIdHex(req.params.id)) {
     return res.status(400).json({
       success: false,
       message: 'Invalid conference ID format',
@@ -134,14 +135,11 @@ router.get(
       }
 
       // Filter based on user's hierarchy access
-      const userLevel = await hierarchicalAuthService.getUserHighestLevel(
-        req.user
-      );
       const userPath = await hierarchicalAuthService.getUserHierarchyPath(
         req.user
       );
 
-      if (userLevel > 0 && userPath) {
+      if (!authorizationService.isSuperAdmin(req.user) && userPath) {
         // Non-super admin users can only see conferences in their subtree
         query.hierarchyPath = { $regex: `^${userPath}` };
       }

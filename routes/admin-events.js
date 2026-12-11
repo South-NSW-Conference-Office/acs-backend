@@ -1,6 +1,7 @@
 const express = require('express');
+const authorizationService = require('../services/authorizationService');
 const router = express.Router();
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 const { body, validationResult } = require('express-validator');
 const ServiceEvent = require('../models/ServiceEvent');
 const Service = require('../models/Service');
@@ -11,7 +12,7 @@ const asyncHandler = require('../utils/asyncHandler');
 function validateObjectId(paramName) {
   return (req, res, next) => {
     const value = req.params[paramName];
-    if (value && !mongoose.Types.ObjectId.isValid(value)) {
+    if (value && !isObjectIdHex(value)) {
       return res.status(400).json({
         success: false,
         message: `Invalid ${paramName} format`,
@@ -62,7 +63,7 @@ router.get(
     // Build query
     const query = {};
 
-    const isSuperAdmin = user.isSuperAdmin === true;
+    const isSuperAdmin = authorizationService.isSuperAdmin(user);
 
     if (!isSuperAdmin) {
       const churchIds = (user.teamAssignments || [])
@@ -120,7 +121,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const user = req.user;
     const query = { status: 'active' };
-    const isSuperAdmin = user.isSuperAdmin === true;
+    const isSuperAdmin = authorizationService.isSuperAdmin(user);
 
     if (!isSuperAdmin) {
       const churchIds = (user.teamAssignments || [])
@@ -185,7 +186,7 @@ router.post(
     }
 
     const user = req.user;
-    const isSuperAdmin = user.isSuperAdmin === true;
+    const isSuperAdmin = authorizationService.isSuperAdmin(user);
 
     if (!isSuperAdmin) {
       const churchIds = (user.teamAssignments || [])
@@ -254,7 +255,7 @@ router.put(
     }
 
     const user = req.user;
-    const isSuperAdmin = user.isSuperAdmin === true;
+    const isSuperAdmin = authorizationService.isSuperAdmin(user);
 
     if (!isSuperAdmin) {
       const churchIds = (user.teamAssignments || [])
@@ -314,7 +315,7 @@ router.delete(
     }
 
     const user = req.user;
-    const isSuperAdmin = user.isSuperAdmin === true;
+    const isSuperAdmin = authorizationService.isSuperAdmin(user);
 
     if (!isSuperAdmin) {
       const churchIds = (user.teamAssignments || [])

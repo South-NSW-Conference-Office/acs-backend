@@ -206,4 +206,33 @@ describe('GET /api/auth/is-auth-hierarchical', () => {
     expect(res.body.data.permissions).toEqual(['*']);
     expect(res.body.data.role.name).toBe('super_admin');
   });
+
+  it('describes a union admin as a union admin, not a super admin', async () => {
+    // union_admin sits at hierarchy level 0 like super_admin. Keyed on the level,
+    // this answered "Super Administrator" with every permission.
+    mockState.user = {
+      ...churchAdmin(),
+      churchAssignments: [],
+      unionAssignments: [
+        {
+          union: { _id: 'union-1', hierarchyPath: 'u1' },
+          role: {
+            _id: 'role-union-admin',
+            name: 'union_admin',
+            displayName: 'Union Administrator',
+            level: 'union',
+            hierarchyLevel: 0,
+            permissions: ['conferences.update'],
+          },
+          assignedAt: new Date('2026-01-01'),
+        },
+      ],
+    };
+    stubHierarchy(0);
+
+    const res = await request(app).get('/api/auth/is-auth-hierarchical');
+
+    expect(res.body.data.role.name).toBe('union_admin');
+    expect(res.body.data.permissions).not.toContain('*');
+  });
 });

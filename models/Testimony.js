@@ -96,7 +96,7 @@ testimonySchema.statics.findPending = function () {
   return this.find({
     status: 'pending',
   })
-    .populate('createdBy', 'firstName lastName email')
+    .populate('createdBy', 'name email')
     .sort('-createdAt');
 };
 

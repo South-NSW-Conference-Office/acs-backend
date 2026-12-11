@@ -1,5 +1,8 @@
 # acs-backend — Deploy Runbook
 
+> Production is moving to Google Cloud: see [gcp/README.md](gcp/README.md). Until its
+> switch-over is done, the morpheus setup below still serves `api.communityservices.org.au`.
+
 Migrated 2026-08-17 from kylevps (Genesis, amd64) to **morpheus** (NVIDIA GB10,
 `linux/arm64`, Tailscale-only) + a public API proxy stub on **snswserver**
 (Debian 13, `linux/amd64`, public IP). Mirrors the pattern already proven by

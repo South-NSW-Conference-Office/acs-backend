@@ -34,7 +34,7 @@ Comprehensive backend infrastructure for Adventist Community Services organizati
 
 - Node.js >= 18.x
 - MongoDB >= 6.x
-- npm or pnpm
+- npm (Docker and CI install from package-lock.json)
 
 ### Installation
 

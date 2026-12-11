@@ -1,13 +1,12 @@
 const express = require('express');
 const router = express.Router();
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 const Service = require('../models/Service');
 // const Team = require('../models/Team');
+const { authenticateToken } = require('../middleware/auth');
 const {
-  authenticateToken,
   authorizeHierarchical,
   authorizeServiceAccess,
-  // requireSuperAdmin
 } = require('../middleware/hierarchicalAuth');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
@@ -18,7 +17,7 @@ const { upload, requireFile } = require('../middleware/uploadMiddleware');
 function validateObjectId(paramName) {
   return (req, res, next) => {
     const value = req.params[paramName];
-    if (value && !mongoose.Types.ObjectId.isValid(value)) {
+    if (value && !isObjectIdHex(value)) {
       return res.status(400).json({
         success: false,
         message: `Invalid ${paramName} format`,
@@ -38,7 +37,7 @@ function toDotNotation(obj, prefix = '') {
       typeof value === 'object' &&
       !Array.isArray(value) &&
       !(value instanceof Date) &&
-      !mongoose.Types.ObjectId.isValid(value)
+      !isObjectIdHex(value)
     ) {
       Object.assign(result, toDotNotation(value, fullKey));
     } else {
@@ -174,7 +173,7 @@ router.get(
 router.get('/public/:id', validateObjectId('id'), async (req, res) => {
   try {
     const service = await Service.findById(req.params.id)
-      .populate('teamId', 'name type')
+      .populate('teamId', 'name category')
       .populate('churchId', 'name');
 
     if (!service) {
@@ -238,7 +237,7 @@ router.get('/public', async (req, res) => {
 
     // Populate minimal data for public view
     await Service.populate(services, [
-      { path: 'teamId', select: 'name type' },
+      { path: 'teamId', select: 'name category' },
       { path: 'churchId', select: 'name' },
     ]);
 
@@ -411,7 +410,7 @@ router.put(
 
       await Service.findByIdAndUpdate(service._id, { $set: dotUpdates });
       const updated = await Service.findById(service._id)
-        .populate('teamId', 'name type')
+        .populate('teamId', 'name category')
         .populate('churchId', 'name');
 
       // Replace service reference for response
