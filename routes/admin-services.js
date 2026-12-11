@@ -710,22 +710,33 @@ router.get('/stories', async (req, res) => {
       limit = 10,
     } = req.query;
 
-    // For super admin, show all stories
-    const query = req.user.isSuperAdmin ? {} : { teamId: { $exists: false } }; // Empty result for non-super admin
+    // A story belongs to a service, and a service to a team: show the stories of
+    // the services the user may manage, optionally narrowed to one service or to
+    // one team (`organization`). This used to filter on Story.teamId, which does
+    // not exist, so { teamId: { $exists: false } } matched every story.
+    const serviceFilters = [];
+    const scope = await getServiceScopeQuery(req.user);
+    if (Object.keys(scope).length > 0) serviceFilters.push(scope);
+    if (service) serviceFilters.push({ _id: service });
+    if (organization) serviceFilters.push({ teamId: organization });
 
-    if (organization && req.user.isSuperAdmin) {
-      query.teamId = organization;
+    const query = {};
+    if (serviceFilters.length > 0) {
+      query.service = {
+        $in: await Service.find({ $and: serviceFilters }).distinct('_id'),
+      };
     }
-
-    if (service) query.service = service;
     if (status !== 'all') query.status = status;
 
     const skip = (page - 1) * limit;
 
     const [stories, total] = await Promise.all([
       Story.find(query)
-        .populate('service', 'name')
-        .populate('teamId', 'name')
+        .populate({
+          path: 'service',
+          select: 'name teamId',
+          populate: { path: 'teamId', select: 'name' },
+        })
         .populate('createdBy', 'name')
         .sort('-createdAt')
         .skip(skip)

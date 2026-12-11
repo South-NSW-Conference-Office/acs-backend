@@ -5,9 +5,6 @@
     }
   },
   "routes/admin-services.js": {
-    "acs/mongoose-paths": {
-      "count": 1
-    },
     "acs/no-objectid-isvalid": {
       "count": 1
     }
