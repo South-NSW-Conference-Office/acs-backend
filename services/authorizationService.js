@@ -324,8 +324,17 @@ class AuthorizationService {
    *           at the caller's level or below. Never upward.
    *   manage  someone whose every role sits in the caller's branch and below the
    *           caller's role. Never themselves, never a peer.
-   *   assign  as manage, or someone with no role at all yet: the admin panel
-   *           removes a user's old role before it adds the new one.
+   *   assign  as manage: give them a role or a team.
+   *
+   * Someone with no role at all sits in no branch. They are only for the admin
+   * who left them so (`unassignedBy`: created them without one, or removed the
+   * last one), who had their say over them already; the admin panel removes a
+   * user's old role before it adds the new one. Anyone else giving a role-less
+   * account its first role would make it theirs to take over or delete.
+   *
+   * A role is a union, conference or church assignment, or an active team
+   * membership: a pending invitation grants nothing, so it neither places the
+   * user in a branch nor keeps their own admins out.
    *
    * A super admin may do anything, and only a super admin may touch one.
    * Authority comes from the caller's unexpired union, conference and church
@@ -346,7 +355,7 @@ class AuthorizationService {
     const authority = authorityOf(caller, action, this);
     const positions = positionsOf(target);
     if (positions.length === 0) {
-      return action === 'assign' && authority.length > 0;
+      return authority.length > 0 && idOf(target.unassignedBy) === idOf(caller);
     }
 
     const fits = action === 'read' ? isAtOrBelow : isBelow;
@@ -405,6 +414,34 @@ class AuthorizationService {
   }
 
   /**
+   * Whether `caller`, who manages the team at `place`, may put `target` in it.
+   * Joining places the user there, so it must neither hand a stranger to the
+   * team's admins nor take the user from their own. Either the caller may give
+   * the user a role ('assign'), or the team sits inside every place the user
+   * already holds, so the same admins manage them afterwards. A team leader
+   * has no say over users, so the second is how they add their own church's
+   * people.
+   * @param {Object} caller - The signed-in user, populated as for canActOnUser
+   * @param {Object|null} target - The user to add, as findUserForAuthority loads them
+   * @param {Object} place - The team, or for a team not yet created its church (hierarchyPath)
+   * @returns {Boolean}
+   */
+  canAddToTeam(caller, target, place) {
+    if (this.canActOnUser(caller, target, 'assign')) return true;
+    if (!target || this.isSuperAdmin(target) || !place?.hierarchyPath) {
+      return false;
+    }
+    const positions = positionsOf(target);
+    return (
+      positions.length > 0 &&
+      positions.every(
+        (position) =>
+          position.path && isWithin(place.hierarchyPath, position.path)
+      )
+    );
+  }
+
+  /**
    * Load a user the way canActOnUser needs them.
    * @param {String} userId
    * @returns {Promise<Object|null>}
@@ -412,18 +449,23 @@ class AuthorizationService {
   async findUserForAuthority(userId) {
     const User = require('../models/User');
     try {
-      return await User.findById(userId)
-        .populate('unionAssignments.role conferenceAssignments.role churchAssignments.role')
-        .populate({ path: 'unionAssignments.union', select: 'hierarchyPath' })
-        .populate({ path: 'conferenceAssignments.conference', select: 'hierarchyPath' })
-        .populate({ path: 'churchAssignments.church', select: 'hierarchyPath' })
-        .populate({ path: 'teamAssignments.teamId', select: 'hierarchyPath' });
+      return await populateForAuthority(User.findById(userId));
     } catch (error) {
       // A malformed id names nobody: null, so the route refuses it like any
       // stranger instead of answering 500.
       if (error.name === 'CastError') return null;
       throw error;
     }
+  }
+
+  /**
+   * Load the users matching `filter` the way canActOnUser needs them.
+   * @param {Object} filter - Mongo filter on User
+   * @returns {Promise<Array>}
+   */
+  findUsersForAuthority(filter) {
+    const User = require('../models/User');
+    return populateForAuthority(User.find(filter));
   }
 
   /**
@@ -452,6 +494,16 @@ class AuthorizationService {
 
 // --- Who may act on which user (canActOnUser, canGrantRole) ---
 
+// What canActOnUser reads on a user: each role, and the hierarchyPath of each
+// entity and team.
+const populateForAuthority = (query) =>
+  query
+    .populate('unionAssignments.role conferenceAssignments.role churchAssignments.role')
+    .populate({ path: 'unionAssignments.union', select: 'hierarchyPath' })
+    .populate({ path: 'conferenceAssignments.conference', select: 'hierarchyPath' })
+    .populate({ path: 'churchAssignments.church', select: 'hierarchyPath' })
+    .populate({ path: 'teamAssignments.teamId', select: 'hierarchyPath' });
+
 const ASSIGNMENT_LISTS = [
   ['unionAssignments', 'union'],
   ['conferenceAssignments', 'conference'],
@@ -470,7 +522,9 @@ const isRole = (role) => typeof role?.hierarchyLevel === 'number';
 // sets isActive false) grants nothing. Only a populated role can tell.
 const isSwitchedOff = (role) => role?.isActive === false;
 
-// Every place a user holds a role: the entity's hierarchyPath and the role.
+// Every place a user holds a role: the entity's hierarchyPath and the role. A
+// team counts only while the membership is active: anyone who manages a team
+// can invite anyone, and that invitation grants nothing until accepted.
 function positionsOf(user) {
   const positions = [];
   for (const [list, entity] of ASSIGNMENT_LISTS) {
@@ -483,6 +537,7 @@ function positionsOf(user) {
     }
   }
   for (const assignment of user.teamAssignments || []) {
+    if (assignment.status !== 'active') continue;
     positions.push({ path: assignment.teamId?.hierarchyPath, role: TEAM_ROLE });
   }
   return positions;

@@ -883,6 +883,68 @@ const catalogueWriteNotBranchScoped = {
   },
 };
 
+// --- team-row-needs-can-add-to-team ---
+
+// The team routes asked only whether the caller managed the team, never whether
+// they may put this user in it: a team leader made a super admin and other
+// unions' admins members, and a church admin adopted any role-less account by
+// adding it to a team. Flags a function that writes a team membership onto a
+// user (team.addMember, teamAssignments.push, $push/$addToSet of
+// teamAssignments) and never calls canAddToTeam. models/ holds the primitives.
+const ROW_PUSH = new Set(['$push', '$addToSet']);
+
+const teamRowNeedsCanAddToTeam = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-user-authority)', 'Whoever puts a user in a team checks they may add that user.'),
+    messages: {
+      unchecked:
+        "This puts a user in a team without asking authorizationService.canAddToTeam(caller, user, team). Managing the team is no say over the person: a team leader made a super admin and other unions' admins members.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const writes = new Map();
+    const checked = new Set();
+    const write = (node) => {
+      const fn = context.sourceCode.getAncestors(node).reverse().find(isFunction) ?? null;
+      if (!writes.has(fn)) writes.set(fn, []);
+      writes.get(fn).push(node);
+    };
+    return {
+      CallExpression(node) {
+        const name = calleeName(node);
+        if (name === 'canAddToTeam') {
+          for (const fn of context.sourceCode.getAncestors(node).filter(isFunction)) checked.add(fn);
+        } else if (name === 'addMember') {
+          write(node);
+        } else if (
+          name === 'push' &&
+          node.callee.type === 'MemberExpression' &&
+          node.callee.object.type === 'MemberExpression' &&
+          propertyName(node.callee.object) === 'teamAssignments'
+        ) {
+          write(node);
+        }
+      },
+      Property(node) {
+        if (
+          ROW_PUSH.has(keyName(node.key)) &&
+          node.value.type === 'ObjectExpression' &&
+          node.value.properties.some((p) => p.type === 'Property' && keyName(p.key) === 'teamAssignments')
+        ) {
+          write(node);
+        }
+      },
+      'Program:exit'() {
+        for (const [fn, nodes] of writes) {
+          if (!checked.has(fn)) for (const node of nodes) context.report({ node, messageId: 'unchecked' });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -903,6 +965,7 @@ export const plugin = {
     'release-owned-images': releaseOwnedImages,
     'media-usable-by-caller': mediaUsableByCaller,
     'catalogue-write-not-branch-scoped': catalogueWriteNotBranchScoped,
+    'team-row-needs-can-add-to-team': teamRowNeedsCanAddToTeam,
   },
 };
 

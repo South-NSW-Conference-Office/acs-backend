@@ -22,7 +22,6 @@ const {
   authorize,
   authorizeWithTeam,
 } = require('../middleware/auth');
-const { checkRoleQuota } = require('../middleware/quotaCheck');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const { upload, handleUploadError } = require('../middleware/uploadMiddleware');
 const TeamService = require('../services/teamService');
@@ -291,6 +290,17 @@ router.post(
         });
       }
 
+      // The leader joins the team, so the same rule as adding a member.
+      if (leaderId) {
+        const leader = await authorizationService.findUserForAuthority(leaderId);
+        if (!authorizationService.canAddToTeam(req.user, leader, church)) {
+          return res.status(403).json({
+            success: false,
+            message: 'You cannot add this user to the team',
+          });
+        }
+      }
+
       // Create team with church binding
       const team = await Team.createTeam({
         name,
@@ -343,12 +353,12 @@ router.put(
   }
 );
 
-// Add team member
+// Add team member. No checkRoleQuota: body.role is a team role word ('member',
+// 'leader'), not a Role document, so the quota lookup refused every add.
 router.post(
   '/:teamId/members',
   authenticateToken,
   authorizeWithTeam('teams.manage_members'),
-  checkRoleQuota,
   auditLog('team.member.add'),
   async (req, res) => {
     try {

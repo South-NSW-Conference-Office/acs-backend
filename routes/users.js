@@ -704,9 +704,14 @@ router.delete(
       }
 
       const [list, entity] = held;
+      // unassignedBy: if that was their last role, they stay this admin's (the
+      // panel's "move" sends this DELETE, then the POST of the new role).
       await User.updateOne(
         { _id: user._id },
-        { $pull: { [list]: { [entity]: organizationId } } }
+        {
+          $pull: { [list]: { [entity]: organizationId } },
+          $set: { unassignedBy: req.user._id },
+        }
       );
 
       res.json({ success: true, message: 'Role removed' });

@@ -15,6 +15,7 @@ const authorizationService = require('../services/authorizationService');
 
 const canActOnUser = (...args) => authorizationService.canActOnUser(...args);
 const canGrantRole = (...args) => authorizationService.canGrantRole(...args);
+const canAddToTeam = (...args) => authorizationService.canAddToTeam(...args);
 
 // The system roles, as Role.createSystemRoles stores them (the parts that matter:
 // a giver must hold every permission of the role they give).
@@ -67,7 +68,7 @@ describe('a church admin', () => {
   const me = churchAdminA1x;
 
   it('manages a viewer and a team member of their own church', () => {
-    const member = user([], { teamAssignments: [{ teamId: ORG.teamA1x, role: 'member' }] });
+    const member = user([], { teamAssignments: [{ teamId: ORG.teamA1x, role: 'member', status: 'active' }] });
 
     expect(canActOnUser(me, viewerA1x, 'manage')).toBe(true);
     expect(canActOnUser(me, member, 'manage')).toBe(true);
@@ -184,7 +185,7 @@ describe('super admins', () => {
 describe('roles that may only read users, or only their team', () => {
   const reader = user([['church_reader', ORG.churchA1x]]);
   const leader = user([['team_leader', ORG.churchA1x]]);
-  const member = user([], { teamAssignments: [{ teamId: ORG.teamA1x, role: 'member' }] });
+  const member = user([], { teamAssignments: [{ teamId: ORG.teamA1x, role: 'member', status: 'active' }] });
 
   it('read but never change or give roles', () => {
     expect(canActOnUser(reader, viewerA1x, 'read')).toBe(true);
@@ -199,16 +200,80 @@ describe('roles that may only read users, or only their team', () => {
   });
 });
 
+// Any admin could give a role-less account its first role ("assign" let them),
+// which put it below them: then they changed its email, reset the password and
+// signed in as it, or deleted it. Every account made without a role, and every
+// user between the admin panel's "remove old role" and "add new role", was open
+// to every admin in every union.
 describe('a user who holds no role yet', () => {
   const nobody = user();
 
-  it('can be given a first role by an admin, but not otherwise managed', () => {
-    expect(canActOnUser(churchAdminA1x, nobody, 'assign')).toBe(true);
-    expect(canActOnUser(churchAdminA1x, nobody, 'manage')).toBe(false);
-    expect(canActOnUser(churchAdminA1x, nobody, 'read')).toBe(false);
+  it('is no other admin\'s to give a role, read or manage', () => {
+    for (const admin of [churchAdminA1x, confAdminA1, unionAdminA]) {
+      expect(canActOnUser(admin, nobody, 'assign')).toBe(false);
+      expect(canActOnUser(admin, nobody, 'manage')).toBe(false);
+      expect(canActOnUser(admin, nobody, 'read')).toBe(false);
+    }
+  });
+
+  it('stays with the admin who created them without one or removed their last', () => {
+    const leftByMe = user([], { unassignedBy: churchAdminA1x._id });
+
+    expect(canActOnUser(churchAdminA1x, leftByMe, 'assign')).toBe(true);
+    expect(canActOnUser(churchAdminA1x, leftByMe, 'manage')).toBe(true);
+    expect(canActOnUser(confAdminA1, leftByMe, 'assign')).toBe(false);
+    expect(canActOnUser(superAdmin, leftByMe, 'assign')).toBe(true);
   });
 
   it('cannot be claimed by someone with no authority over users', () => {
-    expect(canActOnUser(viewerA1x, nobody, 'assign')).toBe(false);
+    expect(canActOnUser(viewerA1x, user([], { unassignedBy: viewerA1x._id }), 'assign')).toBe(false);
+  });
+});
+
+// A pending team invitation counted as a place the user held: one invitation
+// from a team in union A and union B's admins could no longer manage their own
+// church admin, and a role-less user it named became that church's to manage.
+describe('a pending team invitation', () => {
+  const invite = { teamId: ORG.teamA1x, role: 'member', status: 'pending' };
+
+  it('keeps no admin from their own user', () => {
+    const churchAdminB1x = user([['church_admin', ORG.churchB1x]], { teamAssignments: [invite] });
+    const confAdminB1 = user([['conference_admin', ORG.confB1]]);
+
+    expect(canActOnUser(confAdminB1, churchAdminB1x, 'manage')).toBe(true);
+  });
+
+  it('puts no one in the team\'s branch', () => {
+    expect(canActOnUser(churchAdminA1x, user([], { teamAssignments: [invite] }), 'manage')).toBe(false);
+  });
+});
+
+// The team routes asked only whether the caller managed the team: a leader put
+// a super admin and another union's admins in their team, and a church admin
+// adopted any role-less account by adding it to one.
+describe('adding someone to a team', () => {
+  const teamLeader = user([], { teamAssignments: [{ teamId: ORG.teamA1x, role: 'leader', status: 'active' }] });
+
+  it('lets an admin add whom they may give a role', () => {
+    expect(canAddToTeam(churchAdminA1x, viewerA1x, ORG.teamA1x)).toBe(true);
+    expect(canAddToTeam(confAdminA1, user([['church_admin', ORG.churchA1y]]), ORG.teamA1x)).toBe(true);
+  });
+
+  it('lets a leader add someone who already belongs to the team\'s church', () => {
+    expect(canAddToTeam(teamLeader, viewerA1x, ORG.teamA1x)).toBe(true);
+  });
+
+  it('refuses a super admin, another branch\'s user and a role-less account', () => {
+    for (const caller of [teamLeader, churchAdminA1x]) {
+      expect(canAddToTeam(caller, superAdmin, ORG.teamA1x)).toBe(false);
+      expect(canAddToTeam(caller, user([['conference_admin', ORG.confB1]]), ORG.teamA1x)).toBe(false);
+      expect(canAddToTeam(caller, user([['church_viewer', ORG.churchA1y]]), ORG.teamA1x)).toBe(false);
+      expect(canAddToTeam(caller, user(), ORG.teamA1x)).toBe(false);
+    }
+  });
+
+  it('refuses someone who also holds a place outside the team\'s church', () => {
+    const twoChurches = user([['church_viewer', ORG.churchA1x], ['church_viewer', ORG.churchB1x]]);
+    expect(canAddToTeam(teamLeader, twoChurches, ORG.teamA1x)).toBe(false);
   });
 });

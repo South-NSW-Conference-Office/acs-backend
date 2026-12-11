@@ -403,3 +403,26 @@ run(
     ["const serviceTypeService = require('../services/serviceTypeService'); router.post('/', authorize('services.manage'), asyncHandler(async (req, res) => serviceTypeService.create(req.body)));", 1],
   ]
 );
+
+run(
+  'team-row-needs-can-add-to-team',
+  [
+    // services/teamService.js addTeamMember after the fix
+    "async function addTeamMember(teamId, userId, role, addedBy) { const target = await authorizationService.findUserForAuthority(userId); if (!authorizationService.canAddToTeam(addedBy, target, team)) throw new Error('no'); return team.addMember(userId, role, addedBy._id); }",
+    // services/universalAssignmentService.js assignUserToTeam after the fix
+    "async function assignUserToTeam(userId, teamId, role, assignedBy) { if (!authorizationService.canAddToTeam(assignedBy, target, team)) throw new AppError('no', 403); user.teamAssignments.push({ teamId, role, status: 'active' }); }",
+    // Removing a row is not adding one.
+    'function remove(user, teamId) { user.teamAssignments = user.teamAssignments.filter((a) => a.teamId !== teamId); }',
+    "User.updateOne({ _id: id }, { $pull: { teamAssignments: { teamId } } });",
+  ],
+  [
+    // services/teamService.js addTeamMember before the fix
+    ['async function addTeamMember(teamId, userId, role, addedBy) { const team = await Team.findById(teamId); const user = await team.addMember(userId, role, addedBy._id); return { team, user }; }', 1],
+    // services/universalAssignmentService.js assignUserToTeam and createTeamInvitation before the fix
+    ["async function assignUserToTeam(userId, teamId, role, assignedBy) { const user = await User.findById(userId); user.teamAssignments.push({ teamId, role, status: 'active', invitedBy: assignedBy }); await user.save(); }", 1],
+    ["async function invite(teamId, email) { const user = await User.findOne({ email }); user.teamAssignments.push({ teamId, status: 'pending' }); }", 1],
+    ["router.post('/x', async (req, res) => { await User.updateOne({ _id: req.body.userId }, { $addToSet: { teamAssignments: { teamId: req.params.teamId } } }); });", 1],
+    // A check in another function does not count.
+    ["function check(a, b, c) { return authorizationService.canAddToTeam(a, b, c); } async function add(team, userId) { return team.addMember(userId); }", 1],
+  ]
+);
