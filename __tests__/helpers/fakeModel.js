@@ -6,8 +6,9 @@
 // not have therefore matches what MongoDB would match: `{ 'organizations.role':
 // id }` finds nobody, and `{ teamId: { $exists: false } }` finds everybody.
 //
-// populate(path) swaps an id for the document it names when the test registered
-// the target model under that path in `refs`. It does not reproduce mongoose's
+// populate(path, select) swaps an id for the document it names when the test
+// registered the target model under that path in `refs`, keeping only the
+// selected fields (plus _id) as mongoose does. It does not reproduce mongoose's
 // refusal to populate a path the schema lacks; acs/mongoose-paths checks that.
 const sift = require('sift').default;
 
@@ -38,8 +39,8 @@ function fakeModel(initialDocs = [], refs = {}) {
         },
       },
       populate: {
-        value: async (arg) => {
-          populateInto(model, doc, arg);
+        value: async (arg, select) => {
+          populateInto(model, doc, select ? { path: arg, select } : arg);
           return doc;
         },
       },
@@ -52,8 +53,8 @@ function fakeModel(initialDocs = [], refs = {}) {
     const populates = [];
     let pick = null;
     const chain = {
-      populate: (arg) => {
-        populates.push(arg);
+      populate: (arg, select) => {
+        populates.push(select ? { path: arg, select } : arg);
         return chain;
       },
       select: () => chain,
@@ -119,6 +120,21 @@ function replaceRef(holder, parts, resolve) {
   holder[head] = Array.isArray(value) ? value.map(step) : step(value);
 }
 
+// Keeps _id and the fields a populate select names ('name email'); a select of
+// exclusions ('-password') drops those fields instead.
+function pickFields(found, select) {
+  const fields = typeof select === 'string' ? select.split(/\s+/).filter(Boolean) : [];
+  if (fields.length === 0) return { ...found };
+  if (fields.every((field) => field.startsWith('-'))) {
+    const copy = { ...found };
+    for (const field of fields) delete copy[field.slice(1)];
+    return copy;
+  }
+  const picked = { _id: found._id };
+  for (const field of fields) if (field in found) picked[field] = found[field];
+  return picked;
+}
+
 function populateInto(model, doc, arg) {
   const path = typeof arg === 'string' ? arg : arg.path;
   for (const name of path.split(/\s+/).filter(Boolean)) {
@@ -127,7 +143,7 @@ function populateInto(model, doc, arg) {
     replaceRef(doc, name.split('.'), (id) => {
       const found = target.docs.find((d) => sameId(d, id));
       if (!found) return id;
-      const populated = { ...found };
+      const populated = pickFields(found, typeof arg === 'object' ? arg.select : undefined);
       if (typeof arg === 'object' && arg.populate) {
         populateInto(target, populated, arg.populate);
       }
