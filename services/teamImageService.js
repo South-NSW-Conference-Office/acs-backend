@@ -135,9 +135,11 @@ class TeamImageService {
         throw new Error('Team not found');
       }
 
-      // Delete from storage if banner exists
+      // Let go of the image. deleteImage(key, true) deleted the bytes and the
+      // MediaFile row of whatever library file the banner named, another
+      // union's included.
       if (team.banner?.key) {
-        await this.storageService.deleteImage(team.banner.key, true);
+        await this.storageService.releaseImage(team.banner.key, team._id);
 
         logger.info('Team banner removed successfully', {
           teamId,
@@ -173,9 +175,9 @@ class TeamImageService {
         throw new Error('Team not found');
       }
 
-      // Delete from storage if profile photo exists
+      // Let go of the image, as removeBanner does.
       if (team.profilePhoto?.key) {
-        await this.storageService.deleteImage(team.profilePhoto.key, true);
+        await this.storageService.releaseImage(team.profilePhoto.key, team._id);
 
         logger.info('Team profile photo removed successfully', {
           teamId,
@@ -211,15 +213,8 @@ class TeamImageService {
         return; // Team already deleted
       }
 
-      // Remove banner
-      if (team.banner?.key) {
-        await this.storageService.deleteImage(team.banner.key, true);
-      }
-
-      // Remove profile photo
-      if (team.profilePhoto?.key) {
-        await this.storageService.deleteImage(team.profilePhoto.key, true);
-      }
+      await this.storageService.releaseImage(team.banner?.key, team._id);
+      await this.storageService.releaseImage(team.profilePhoto?.key, team._id);
 
       logger.info('Team images cleanup completed', { teamId });
     } catch (error) {

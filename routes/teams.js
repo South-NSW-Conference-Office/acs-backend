@@ -28,6 +28,7 @@ const { upload, handleUploadError } = require('../middleware/uploadMiddleware');
 const TeamService = require('../services/teamService');
 const teamImageService = require('../services/teamImageService');
 const authorizationService = require('../services/authorizationService');
+const { findUsableMedia } = require('../services/mediaAccess');
 const Team = require('../models/Team');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 
@@ -727,15 +728,12 @@ router.put(
         });
       }
 
-      // Get the media file
-      const MediaFile = require('../models/MediaFile');
-      const mediaFile = await MediaFile.findById(mediaFileId);
-
+      const { mediaFile, status, message } = await findUsableMedia(
+        req.user,
+        mediaFileId
+      );
       if (!mediaFile) {
-        return res.status(404).json({
-          success: false,
-          message: 'Media file not found',
-        });
+        return res.status(status).json({ success: false, message });
       }
 
       // Get team and update banner with media file info
@@ -798,15 +796,12 @@ router.put(
         });
       }
 
-      // Get the media file
-      const MediaFile = require('../models/MediaFile');
-      const mediaFile = await MediaFile.findById(mediaFileId);
-
+      const { mediaFile, status, message } = await findUsableMedia(
+        req.user,
+        mediaFileId
+      );
       if (!mediaFile) {
-        return res.status(404).json({
-          success: false,
-          message: 'Media file not found',
-        });
+        return res.status(status).json({ success: false, message });
       }
 
       // Get team and update profile photo with media file info

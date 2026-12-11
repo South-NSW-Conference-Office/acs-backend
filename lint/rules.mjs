@@ -740,6 +740,95 @@ const noContextHeader = {
   },
 };
 
+// A record lets go of an image with storageService.releaseImage(key, recordId),
+// which deletes only what that record uploaded and the media library does not
+// hold. Removing a gallery entry called deleteImage on whatever key the entry
+// named, once another union's photo planted through the request body, and
+// removing a team banner called deleteImage(key, true), which deleted the bytes
+// and the MediaFile row of another union's library file. Only the media
+// library's own routes delete a library file outright.
+const OUTRIGHT_DELETES = new Set(['deleteImage', 'deleteImages', 'deleteFile']);
+
+const releaseOwnedImages = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-services-media)', 'A record releases an image with releaseImage(key, recordId), never deletes it outright.'),
+    messages: {
+      outright:
+        "{{name}} deletes any key it is given: another union's photo, or a media library file and its row. A record lets go of an image with storageService.releaseImage(key, record._id).",
+      owner:
+        'releaseImage needs the id of the record that held the key, so it deletes only what that record uploaded: releaseImage(key, record._id).',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (node.callee.type !== 'MemberExpression') return;
+        const name = calleeName(node);
+        if (OUTRIGHT_DELETES.has(name)) context.report({ node, messageId: 'outright', data: { name } });
+        else if (name === 'releaseImage' && node.arguments.length < 2) context.report({ node, messageId: 'owner' });
+      },
+    };
+  },
+};
+
+// A media file named in the request goes on a record only if the caller may use
+// it: findUsableMedia(req.user, id) (services/mediaAccess.js). PUT
+// /api/teams/:teamId/banner/media, the team profile photo, church, conference and
+// admin service banner routes loaded any id the body named, so a team leader put
+// another union's library file on their own team, and removing the banner then
+// deleted it.
+const REQUEST_PARTS = new Set(['body', 'params', 'query']);
+const isRequestPart = (node) =>
+  node?.type === 'MemberExpression' &&
+  REQUEST_PARTS.has(propertyName(node)) &&
+  node.object.type === 'Identifier' &&
+  /^req(uest)?$/.test(node.object.name);
+
+const mediaUsableByCaller = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-services-media)', 'Load a media file named in the request with findUsableMedia.'),
+    messages: {
+      any: "This loads any media file the request names, another union's included. Load it with findUsableMedia(req.user, id) from services/mediaAccess.js: the caller's own files, or any for a super admin.",
+    },
+    schema: [],
+  },
+  create(context) {
+    // req.body / req.params / req.query, a member of one, an object holding one,
+    // or a name bound to any of those (destructuring included).
+    const fromRequest = (node, seen = new Set()) => {
+      if (!node) return false;
+      if (isRequestPart(node)) return true;
+      if (node.type === 'MemberExpression') return fromRequest(node.object, seen);
+      if (node.type === 'ObjectExpression') {
+        return node.properties.some((p) => p.type === 'Property' && fromRequest(p.value, seen));
+      }
+      if (node.type === 'Identifier' && !seen.has(node.name)) {
+        seen.add(node.name);
+        let scope = context.sourceCode.getScope(node);
+        while (scope) {
+          const variable = scope.set.get(node.name);
+          if (variable) {
+            return variable.defs.some((def) => def.node.type === 'VariableDeclarator' && fromRequest(def.node.init, seen));
+          }
+          scope = scope.upper;
+        }
+      }
+      return false;
+    };
+    return {
+      CallExpression(node) {
+        const callee = node.callee;
+        if (callee.type !== 'MemberExpression' || callee.object.type !== 'Identifier' || callee.object.name !== 'MediaFile') return;
+        if (!['findById', 'findOne', 'find'].includes(calleeName(node))) return;
+        if (fromRequest(node.arguments[0])) context.report({ node, messageId: 'any' });
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -757,6 +846,8 @@ export const plugin = {
     'no-context-header': noContextHeader,
     'level-default-nullish': levelDefaultNullish,
     'no-user-permissions': noUserPermissions,
+    'release-owned-images': releaseOwnedImages,
+    'media-usable-by-caller': mediaUsableByCaller,
   },
 };
 

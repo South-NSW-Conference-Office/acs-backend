@@ -139,6 +139,20 @@ describe('a church admin on the Volunteer Opportunities page', () => {
     expect(res.body.map((s) => s.name)).toEqual(['Pantry']);
   });
 
+  it('can open one in their church, not another', async () => {
+    // GET /:id checked nothing, so any admin read another union's private drafts.
+    const own = await request(app).get(
+      `/api/admin/volunteer-opportunities/${ID.ownOpportunity}`
+    );
+    const other = await request(app).get(
+      `/api/admin/volunteer-opportunities/${ID.otherOpportunity}`
+    );
+
+    expect(own.status).toBe(200);
+    expect(own.body.title).toBe('Driver');
+    expect(other.status).toBe(403);
+  });
+
   it('can create one for a service in their church, not another', async () => {
     const own = await request(app)
       .post('/api/admin/volunteer-opportunities')

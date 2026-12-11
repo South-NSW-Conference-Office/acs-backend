@@ -1,5 +1,6 @@
 const Team = require('../models/Team');
 const User = require('../models/User');
+const Service = require('../models/Service');
 const hierarchicalAuthService = require('./hierarchicalAuthService');
 const { isObjectIdHex } = require('../utils/objectId');
 
@@ -200,6 +201,27 @@ class TeamService {
 
     // Update team using $set with dot-notation
     await Team.findByIdAndUpdate(teamId, { $set: dotFields });
+
+    // Each service copies its team's church and path when saved
+    // (models/Service.js), and the service checks and church lists read the
+    // copy. Moving only the team left the old church admin editing and archiving
+    // its services, and the new one refused.
+    if (updateFields.churchId) {
+      const services = await Service.find({ teamId: team._id }).select('_id');
+      await Promise.all(
+        services.map((service) =>
+          Service.updateOne(
+            { _id: service._id },
+            {
+              $set: {
+                churchId: updateFields.churchId,
+                hierarchyPath: `${updateFields.hierarchyPath}/service_${service._id}`,
+              },
+            }
+          )
+        )
+      );
+    }
     const updated = await Team.findById(teamId)
       .populate('churchId', 'name hierarchyLevel')
       .populate('leaderId', 'name email avatar')

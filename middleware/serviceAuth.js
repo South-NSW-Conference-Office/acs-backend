@@ -103,6 +103,20 @@ async function canManageService(user, teamId, permission = 'services.manage') {
 }
 
 /**
+ * Whoever may edit a service manages what belongs to it, its events and its
+ * volunteer opportunities, and reads them one by one. A super admin may also
+ * clean up one whose service is gone. Events used to be scoped by the churches of
+ * every team row on the caller, pending invitations included, and read by id with
+ * no check at all.
+ */
+async function canManageServiceItems(user, service) {
+  return (
+    authorizationService.isSuperAdmin(user) ||
+    canManageService(user, service?.teamId, 'services.update')
+  );
+}
+
+/**
  * Check if user can create content for a specific team
  */
 async function canCreateForTeam(user, teamId, contentType = 'services') {
@@ -270,6 +284,7 @@ async function getServiceScopeQuery(user) {
 
 module.exports = {
   canManageService,
+  canManageServiceItems,
   canCreateForTeam,
   canUpdateContent,
   canDeleteContent,

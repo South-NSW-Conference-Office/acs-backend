@@ -329,6 +329,26 @@ run(
 );
 
 run(
+  'release-owned-images',
+  [
+    // routes/servicesHierarchical.js and services/teamImageService.js after the fix
+    'storageService.releaseImage(image.key, service._id); storageService.releaseImage(image.thumbnailKey, service._id);',
+    'this.storageService.releaseImage(team.banner.key, team._id);',
+    'MediaFile.deleteOne({ key }); Service.findByIdAndDelete(id);',
+  ],
+  [
+    // routes/servicesHierarchical.js: removing a gallery entry deleted whatever key it named
+    ['if (image.key) { storageService.deleteImage(image.key); } if (image.thumbnailKey) { storageService.deleteImage(image.thumbnailKey); }', 2],
+    // services/teamImageService.js: removing a team banner deleted the library file and its row
+    ['this.storageService.deleteImage(team.banner.key, true);', 1],
+    // routes/admin-services.js: the banner swap released a key the body had planted
+    ['storageService.releaseImage(service.primaryImage.key);', 1],
+    // routes/profile.js
+    ['storageService.deleteFile(user.avatar.key); storageService.deleteImages(keys);', 2],
+  ]
+);
+
+run(
   'no-user-permissions',
   [
     // pending (fix/rbac-roles) routes/roles.js, routes/permissions.js
@@ -341,5 +361,23 @@ run(
     ["const { user } = req; const isSuperAdmin = user.permissions?.includes('*') || user.permissions?.includes('all');", 2],
     // routes/permissions.js before the fix
     ["const isSuperAdmin = req.user.permissions && req.user.permissions.includes('*');", 2],
+  ]
+);
+
+run(
+  'media-usable-by-caller',
+  [
+    // routes/teams.js after the fix, and services/mediaAccess.js itself
+    "const { mediaFileId } = req.body; const found = findUsableMedia(req.user, mediaFileId);",
+    'async function findUsableMedia(user, mediaFileId) { return MediaFile.findOne({ _id: mediaFileId, isActive: true }); }',
+    // routes/unions.js reads the file a stored banner names, not one from the request
+    'const mediaFile = MediaFile.findById(unionObj.primaryImage.mediaFileId);',
+  ],
+  [
+    // routes/teams.js PUT /:teamId/banner/media before the fix
+    ["const { mediaFileId, alt = '' } = req.body; const mediaFile = MediaFile.findById(mediaFileId);", 1],
+    // routes/admin-services.js PUT /:id/banner
+    ['const mediaFile = MediaFile.findById(req.body.mediaFileId);', 1],
+    ['const id = req.params.id; MediaFile.findOne({ _id: id, isActive: true });', 1],
   ]
 );

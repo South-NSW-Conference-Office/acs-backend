@@ -42,6 +42,9 @@ The Adventist Community Services API. Express and Mongoose, plain CommonJS JavaS
 | Authorization reads union/conference/church assignments through `authorizationService.liveOrgAssignments(user)`, so an expired grant counts nowhere | `acs/org-assignments-via-service`, `expiredAssignment.test.js` |
 | `authorizeHierarchical` finds its target in the route path; creates check the parent named in the body; admin lists show only the caller's branch | `acs/hierarchical-auth-reads-param`, `createAndListScope.test.js` |
 | The team or service in the URL decides what is authorized, never a header or a body field the caller sets | `acs/no-context-header`, `teamFromUrl.test.js` |
+| Events and volunteer opportunities are read and changed by whoever may edit their service: `canManageServiceItems` | `adminEventsScope.test.js`, `volunteerOpportunityScope.test.js` |
+| A record lets go of an image with `storageService.releaseImage(key, record._id)`; only the media library deletes its files outright; the body never sets a storage key | `acs/release-owned-images`, `releaseImage.test.js`, `storageKeysNotFromBody.test.js` |
+| A media file named in a request goes on a record only through `findUsableMedia` (the caller's own, any for a super admin) | `acs/media-usable-by-caller`, `mediaAccess.test.js` |
 | Only an active team membership counts; only a team's managers assign to it, never above their own role; a team role adds only reads outside its team | `teamRoleScope.test.js` |
 | Sign-in and the super-admin gate (`authenticateToken`, `requireSuperAdmin`, `validateOrganizationContext`) live in `middleware/auth.js` only     | `acs/auth-middleware-from-auth-js`, `appLoads.test.js`                  |
 | `.gitignore` never hides tests                                                                                                                   | `checks.mjs tests-tracked`                                              |
