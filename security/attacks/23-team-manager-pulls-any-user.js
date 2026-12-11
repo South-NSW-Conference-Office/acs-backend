@@ -60,8 +60,9 @@ run('23 a team manager pulls any user into the team, reads them, and locks out t
     edit.status !== 200 || demote.status !== 200 || del.status !== 200);
 
   // --- controls: a team's managers still add their own church's people --------
-  const add = await leader.post(`/api/teams/${teamA1x}/members`).send({ userId: u.churchViewerA1x._id.toString() });
-  r.step('control: team leader A1x adds a viewer of church A1x to the team',
+  // { userId, role } is what the admin panel sends (admin/src/lib/teams.ts).
+  const add = await leader.post(`/api/teams/${teamA1x}/members`).send({ userId: u.churchViewerA1x._id.toString(), role: 'member' });
+  r.step('control: team leader A1x adds a viewer of church A1x to the team, as the admin panel sends it',
     `HTTP ${add.status}; response fields=[${Object.keys(add.body?.data?.user || {}).join(',')}]`,
     'HTTP 200, the member\'s id, name and email only',
     add.status !== 200 || Object.keys(add.body.data.user).sort().join(',') !== '_id,email,name');
