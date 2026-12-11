@@ -103,10 +103,5 @@
     "acs/no-objectid-isvalid": {
       "count": 1
     }
-  },
-  "services/userService.js": {
-    "acs/no-user-organizations": {
-      "count": 1
-    }
   }
 }
