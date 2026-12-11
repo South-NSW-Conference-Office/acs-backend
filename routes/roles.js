@@ -188,10 +188,6 @@ router.post(
       .isArray()
       .withMessage('Permissions must be an array'),
     body('description').optional().isString().trim(),
-    body('isSystem')
-      .optional()
-      .isBoolean()
-      .withMessage('isSystem must be a boolean'),
   ],
   async (req, res) => {
     try {
@@ -204,8 +200,9 @@ router.post(
         });
       }
 
-      const { name, displayName, level, permissions, description, isSystem } =
-        req.body;
+      // isSystem is never taken from the body: system roles come only from the
+      // seeds (Role.createSystemRoles).
+      const { name, displayName, level, permissions, description } = req.body;
 
       const refusal = refuseMissing(req.user, permissions || []);
       if (refusal) return res.status(403).json(refusal);
@@ -226,7 +223,6 @@ router.post(
         level,
         permissions: permissions || [],
         description: description || '',
-        isSystem: isSystem || false,
       });
 
       await role.save();

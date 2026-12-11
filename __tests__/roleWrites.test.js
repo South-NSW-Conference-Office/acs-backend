@@ -97,7 +97,7 @@ describe('a role manager', () => {
     // edited by other role managers, and reset refused it.
     const made = await as(manager).post('/api/roles').send({ name: 'fake_system', displayName: 'Fake', level: 'church', permissions: ['roles.read'], isSystem: true });
     expect(made.status).toBe(201);
-    expect(Role.docs.find((doc) => doc.name === 'fake_system').isSystem).toBe(false);
+    expect(Role.docs.find((doc) => doc.name === 'fake_system').isSystem).not.toBe(true);
   });
 
   it('still creates and edits roles with permissions they hold', async () => {

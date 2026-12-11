@@ -252,11 +252,19 @@ teamSchema.methods.getMembers = async function (options = {}) {
   const { role, limit = 100, skip = 0 } = options;
 
   const User = mongoose.model('User');
-  return User.find(activeMembersOf(this._id, role))
+  const members = await User.find(activeMembersOf(this._id, role))
     .select('name email avatar teamAssignments')
     .limit(limit)
     .skip(skip)
     .lean();
+  // Each member carries their role on this team, not their rows in other teams.
+  const teamId = String(this._id);
+  return members.map(({ teamAssignments, ...member }) => ({
+    ...member,
+    teamRole: (teamAssignments || []).find(
+      (assignment) => String(assignment.teamId) === teamId && assignment.status === 'active'
+    )?.role,
+  }));
 };
 
 // Statics - HIERARCHICAL TEAM MANAGEMENT
