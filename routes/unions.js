@@ -12,6 +12,7 @@ const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const storageService = require('../services/storageService');
+const { findUsableMedia } = require('../services/mediaAccess');
 const {
   upload,
   requireFile,
@@ -857,27 +858,12 @@ router.put(
         });
       }
 
-      // Check if media file exists and user has access to it
-      const mediaFile = await MediaFile.findById(mediaFileId).populate(
-        'uploadedBy',
-        'name email'
+      const { mediaFile, status, message } = await findUsableMedia(
+        req.user,
+        mediaFileId
       );
-      if (!mediaFile || !mediaFile.isActive) {
-        return res.status(404).json({
-          success: false,
-          message: 'Media file not found or inactive',
-        });
-      }
-
-      // Check if user has access to this media file
-      const isCurrentUserSuperAdmin = authorizationService.isSuperAdmin(req.user);
-      const isOwner = mediaFile.uploadedBy._id.toString() === req.user.id;
-
-      if (!isCurrentUserSuperAdmin && !isOwner) {
-        return res.status(403).json({
-          success: false,
-          message: 'You do not have permission to use this media file',
-        });
+      if (!mediaFile) {
+        return res.status(status).json({ success: false, message });
       }
 
       // Validate that it's an image file

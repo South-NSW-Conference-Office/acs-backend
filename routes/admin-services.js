@@ -9,6 +9,7 @@ const Story = require('../models/Story');
 // const Organization = require('../models/Organization'); // REMOVED - Using hierarchical models
 const { authenticateToken } = require('../middleware/auth');
 const logger = require('../services/loggerService');
+const { findUsableMedia } = require('../services/mediaAccess');
 const {
   canManageService,
   requireServicePermission,
@@ -642,11 +643,12 @@ router.put(
 
       // Handle media file selection (when selecting existing image)
       if (req.body.mediaFileId) {
-        const MediaFile = require('../models/MediaFile');
-        const mediaFile = await MediaFile.findById(req.body.mediaFileId);
-
+        const { mediaFile, status, message } = await findUsableMedia(
+          req.user,
+          req.body.mediaFileId
+        );
         if (!mediaFile) {
-          return res.status(404).json({ error: 'Media file not found' });
+          return res.status(status).json({ error: message });
         }
 
         // Delete old primary image if exists

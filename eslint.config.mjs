@@ -40,10 +40,12 @@ export default [
   // The one home of sign-in and the super-admin gate.
   { files: ['middleware/auth.js', 'services/authorizationService.js'], rules: { 'acs/auth-middleware-from-auth-js': 'off' } },
   // The media library deletes its own files outright, and storageService is where that happens.
+  // Its own routes check the file's owner themselves.
   {
     files: ['services/storageService.js', 'routes/media.js', 'models/MediaFile.js'],
     rules: { 'acs/release-owned-images': 'off' },
   },
+  { files: ['routes/media.js'], rules: { 'acs/media-usable-by-caller': 'off' } },
   // Tests build fixtures and stub the sign-in middleware in jest.mock factories.
   {
     files: ['__tests__/**'],

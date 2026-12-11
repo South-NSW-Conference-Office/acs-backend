@@ -328,3 +328,21 @@ run(
     ['storageService.deleteFile(user.avatar.key); storageService.deleteImages(keys);', 2],
   ]
 );
+
+run(
+  'media-usable-by-caller',
+  [
+    // routes/teams.js after the fix, and services/mediaAccess.js itself
+    "const { mediaFileId } = req.body; const found = findUsableMedia(req.user, mediaFileId);",
+    'async function findUsableMedia(user, mediaFileId) { return MediaFile.findOne({ _id: mediaFileId, isActive: true }); }',
+    // routes/unions.js reads the file a stored banner names, not one from the request
+    'const mediaFile = MediaFile.findById(unionObj.primaryImage.mediaFileId);',
+  ],
+  [
+    // routes/teams.js PUT /:teamId/banner/media before the fix
+    ["const { mediaFileId, alt = '' } = req.body; const mediaFile = MediaFile.findById(mediaFileId);", 1],
+    // routes/admin-services.js PUT /:id/banner
+    ['const mediaFile = MediaFile.findById(req.body.mediaFileId);', 1],
+    ['const id = req.params.id; MediaFile.findOne({ _id: id, isActive: true });', 1],
+  ]
+);

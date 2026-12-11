@@ -10,6 +10,7 @@ const {
 const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
+const { findUsableMedia } = require('../services/mediaAccess');
 
 const router = express.Router();
 
@@ -598,14 +599,13 @@ router.put(
         });
       }
 
-      // Get the media file
       const MediaFile = require('../models/MediaFile');
-      const mediaFile = await MediaFile.findById(mediaFileId);
+      const { mediaFile, status, message } = await findUsableMedia(
+        req.user,
+        mediaFileId
+      );
       if (!mediaFile) {
-        return res.status(404).json({
-          success: false,
-          message: 'Media file not found',
-        });
+        return res.status(status).json({ success: false, message });
       }
 
       // Update conference banner

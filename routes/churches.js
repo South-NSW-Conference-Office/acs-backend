@@ -2,7 +2,7 @@ const express = require('express');
 const { body, validationResult, query } = require('express-validator');
 const Church = require('../models/Church');
 const Conference = require('../models/Conference');
-const MediaFile = require('../models/MediaFile');
+const { findUsableMedia } = require('../services/mediaAccess');
 const { authenticateToken } = require('../middleware/auth');
 const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
@@ -1040,13 +1040,12 @@ router.put(
         });
       }
 
-      // Verify media file exists and is accessible
-      const mediaFile = await MediaFile.findById(mediaFileId);
-      if (!mediaFile || !mediaFile.isActive) {
-        return res.status(404).json({
-          success: false,
-          message: 'Media file not found or inactive',
-        });
+      const { mediaFile, status, message } = await findUsableMedia(
+        req.user,
+        mediaFileId
+      );
+      if (!mediaFile) {
+        return res.status(status).json({ success: false, message });
       }
 
       // Verify media file is an image
