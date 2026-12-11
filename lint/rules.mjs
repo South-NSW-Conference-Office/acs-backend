@@ -1,5 +1,5 @@
 // The "acs" ESLint plugin: one rule per bug we shipped and fixed. Register: lint/BUG-RULES.md.
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -433,7 +433,7 @@ const isZero = (node) => node?.type === 'Literal' && node.value === 0;
 const superAdminViaService = {
   meta: {
     type: 'problem',
-    docs: doc('pending (claude/one-super-admin-check)', 'Decide super admin with authorizationService.isSuperAdmin(user).'),
+    docs: doc('pending (claude/one-super-admin-check), pending (fix/auth-hierarchy-scope)', 'Decide super admin with authorizationService.isSuperAdmin(user).'),
     messages: {
       flag: 'The isSuperAdmin flag misses super admins by role assignment. Use authorizationService.isSuperAdmin(user). (Only routes/superAdmin.js, which grants and revokes the flag, uses hasSuperAdminFlag.)',
       roleName: "Comparing with 'super_admin' misses the isSuperAdmin flag (or, on a Role, use authorizationService.isSuperAdminRole(role)). Use authorizationService.isSuperAdmin(user).",
@@ -463,6 +463,12 @@ const superAdminViaService = {
       },
       SwitchCase(node) {
         if (stringValue(node.test) === SUPER_ADMIN) context.report({ node, messageId: 'roleName' });
+        // getImplicitPermissions: switch (level) { case 0: '*' } gave union admins '*'.
+        if (isZero(node.test) && isLevel(node.parent.discriminant)) context.report({ node, messageId: 'levelZero' });
+      },
+      // !userLevel is true for level 0, union_admin included.
+      UnaryExpression(node) {
+        if (node.operator === '!' && isLevel(node.argument)) context.report({ node, messageId: 'levelZero' });
       },
       BinaryExpression(node) {
         if (['==', '===', '!=', '!=='].includes(node.operator)) {
@@ -563,6 +569,122 @@ const authMiddlewareFromAuthJs = {
   },
 };
 
+// Each resolver (super admin, highest level, hierarchy path, highest assignment,
+// managed levels, org-level permissions) built its own list of a user's union,
+// conference and church assignments, and none of them skipped one past its
+// expiresAt. A conference_admin grant that expired a month ago still created
+// churches. authorizationService.liveOrgAssignments(user) is the one list.
+const ORG_ASSIGNMENT_ARRAYS = new Set(['unionAssignments', 'conferenceAssignments', 'churchAssignments']);
+const assignmentArray = (node) => {
+  let n = unwrap(node);
+  if (n?.type === 'LogicalExpression') n = unwrap(n.left);
+  return n?.type === 'MemberExpression' && ORG_ASSIGNMENT_ARRAYS.has(memberName(n));
+};
+
+const orgAssignmentsViaService = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/auth-hierarchy-scope)', 'Read org-level assignments through authorizationService.liveOrgAssignments(user).'),
+    messages: {
+      handBuilt:
+        'A hand-built list of union/conference/church assignments keeps expired grants. Use authorizationService.liveOrgAssignments(user).',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      ArrayExpression(node) {
+        const spread = node.elements.filter((el) => el?.type === 'SpreadElement' && assignmentArray(el.argument));
+        if (spread.length >= 2) context.report({ node, messageId: 'handBuilt' });
+      },
+    };
+  },
+};
+
+// authorizeHierarchical finds the entity to check in the URL params its source
+// reads (middleware/hierarchicalAuth.js). /teams/church/:churchId and
+// /services/church/:churchId named theirs :churchId, which it did not read, so it
+// checked nothing and any signed-in user read any church's teams and archived
+// services. The params come from the middleware itself, so the two never drift.
+const hierarchicalTargetParams = () => {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const source = readFileSync(path.join(repo, 'middleware', 'hierarchicalAuth.js'), 'utf8');
+  const start = source.indexOf('const authorizeHierarchical');
+  const body = source.slice(start, source.indexOf('\nconst ', start + 1));
+  return new Set([...body.matchAll(/req\.params\.(\w+)/g)].map((m) => m[1]));
+};
+const ROUTE_VERBS = new Set(['get', 'post', 'put', 'patch', 'delete']);
+
+const hierarchicalAuthReadsParam = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/auth-hierarchy-scope)', 'authorizeHierarchical must find its target in the route path.'),
+    messages: {
+      unread:
+        "authorizeHierarchical reads only :{{known}} from the URL, so it checks nothing on '{{path}}'. Rename the param or add it to middleware/hierarchicalAuth.js.",
+    },
+    schema: [],
+  },
+  create(context) {
+    let targets;
+    return {
+      CallExpression(node) {
+        if (node.callee.type !== 'MemberExpression' || !ROUTE_VERBS.has(calleeName(node))) return;
+        const routePath = stringValue(node.arguments[0]);
+        const params = routePath ? [...routePath.matchAll(/:(\w+)/g)].map((m) => m[1]) : [];
+        if (params.length === 0) return;
+        targets ??= hierarchicalTargetParams();
+        if (params.some((p) => targets.has(p))) return;
+        for (const arg of node.arguments.slice(1)) {
+          if (arg.type !== 'CallExpression' || calleeName(arg) !== 'authorizeHierarchical') continue;
+          if (stringValue(arg.arguments[0]) === 'create') continue;
+          context.report({
+            node: arg,
+            messageId: 'unread',
+            data: { path: routePath, known: [...targets].join(', :') },
+          });
+        }
+      },
+    };
+  },
+};
+
+// authorizeWithTeam and authorizeTeamAccess took the team from the X-Team-Id
+// header before the URL, and authorize() read X-Union-Id, X-Conference-Id and
+// X-Church-Id. The caller sets headers, so a member of one team sent their own
+// team in the header and read another union's member list. The entity being
+// acted on comes from the URL.
+const CONTEXT_HEADER = /^x-(team|union|conference|church)-id$/i;
+
+const noContextHeader = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/auth-hierarchy-scope)', 'Take the team, union, conference or church from the URL, not a header.'),
+    messages: {
+      header:
+        "'{{name}}' is set by the caller, so it cannot pick what is authorized. Take the entity from the URL (req.params) and check that one.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const report = (node, name) => context.report({ node, messageId: 'header', data: { name } });
+    return {
+      // req.headers['x-team-id']
+      MemberExpression(node) {
+        const name = node.computed ? stringValue(node.property) : null;
+        if (name && CONTEXT_HEADER.test(name) && node.object.type === 'MemberExpression' && memberName(node.object) === 'headers') {
+          report(node, name);
+        }
+      },
+      // req.get('X-Team-Id'), req.header('x-team-id')
+      CallExpression(node) {
+        const name = stringValue(node.arguments[0]);
+        if (name && CONTEXT_HEADER.test(name) && ['get', 'header'].includes(calleeName(node))) report(node, name);
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -575,6 +697,9 @@ export const plugin = {
     'mongoose-paths': mongoosePaths,
     'super-admin-via-service': superAdminViaService,
     'auth-middleware-from-auth-js': authMiddlewareFromAuthJs,
+    'org-assignments-via-service': orgAssignmentsViaService,
+    'hierarchical-auth-reads-param': hierarchicalAuthReadsParam,
+    'no-context-header': noContextHeader,
   },
 };
 

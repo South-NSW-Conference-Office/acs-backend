@@ -189,6 +189,9 @@ run(
     'const isSystem = role.isSystem || authorizationService.isSuperAdminRole(role);',
     // Levels other than 0, and a 0 that is not a level.
     'if (userLevel > requiredLevel) return; if (count === 0) return;',
+    'switch (level) { case 1: break; } switch (count) { case 0: break; } if (!count) {}',
+    // A per-level table and an explicit missing-level test.
+    'const perms = IMPLICIT_PERMISSIONS_BY_LEVEL[level]; if (role.hierarchyLevel === undefined) {}',
   ],
   [
     // routes/superAdmin.js, routes/media.js, middleware/auth.js before the fix
@@ -217,6 +220,11 @@ run(
     ['if (hierarchyLevel === 0) { permissions = ["*"]; }', 1],
     ['async function gate(req, next) { if (await hierarchicalAuthService.getUserHighestLevel(req.user) === 0) next(); }', 1],
     ['if (level > 0 && userPath) query.hierarchyPath = userPath;', 1],
+    // services/hierarchicalAuthService.js getImplicitPermissions before the fix: the
+    // suppressed `userLevel === 0` hits were found, this one was not.
+    ["switch (level) { case 0: perms.push('*'); break; case 1: break; }", 1],
+    ['if (!userLevel) return next();', 1],
+    ['if (!role.hierarchyLevel && role._id) {}', 1],
   ]
 );
 
@@ -251,5 +259,52 @@ run(
     // Reaching the gate through another module's object.
     ["const hierarchicalAuth = require('../middleware/hierarchicalAuth'); router.get('/x', hierarchicalAuth.requireSuperAdmin);", 1],
     ["router.get('/x', require('../middleware/hierarchicalAuth').authenticateToken);", 1],
+  ]
+);
+
+run(
+  'org-assignments-via-service',
+  [
+    'const live = authorizationService.liveOrgAssignments(user);',
+    // One array on its own, or other spreads.
+    'for (const a of user.churchAssignments || []) {} const all = [...teams, ...services];',
+    'const merged = [...(user.unionAssignments || []), ...extra];',
+  ],
+  [
+    // services/hierarchicalAuthService.js and middleware/auth.js before the fix
+    ['const all = [...(user.unionAssignments || []), ...(user.conferenceAssignments || []), ...(user.churchAssignments || [])];', 1],
+    ['const all = [...user.conferenceAssignments, ...user.churchAssignments];', 1],
+    ['const all = [...(user?.unionAssignments ?? []), ...(user?.churchAssignments ?? [])];', 1],
+  ]
+);
+
+run(
+  'hierarchical-auth-reads-param',
+  [
+    "router.get('/church/:churchId', validateObjectId('churchId'), authenticateToken, authorizeHierarchical('read', 'organization'), handler);",
+    "router.put('/:id', authorizeHierarchical('update', 'church'), handler);",
+    // Lists and creates have no target in the URL.
+    "router.get('/', authorizeHierarchical('read', 'church'), handler); router.post('/', authorizeHierarchical('create', 'church'), handler);",
+    "router.get('/:slug', authorize('teams.read'), handler);",
+  ],
+  [
+    // routes/teams.js and routes/servicesHierarchical.js, had churchId not been read
+    ["router.get('/conference/:conferenceId', authenticateToken, authorizeHierarchical('read', 'conference'), handler);", 1],
+    ["router.delete('/by-church/:church', authorizeHierarchical('delete', 'church'), handler);", 1],
+  ]
+);
+
+run(
+  'no-context-header',
+  [
+    'const teamId = req.params.teamId;',
+    "const organizationId = req.headers['x-organization-id']; const agent = req.get('User-Agent');",
+    "res.set('X-Team-Id', teamId);",
+  ],
+  [
+    // middleware/auth.js authorizeWithTeam and authorize() before the fix
+    ["const teamId = req.headers['x-team-id'] || req.params.teamId || req.body.teamId;", 1],
+    ["req.unionId = req.headers['x-union-id'] || null; req.churchId = req.headers['X-Church-Id'];", 2],
+    ["const conferenceId = req.get('X-Conference-Id'); const teamId = req.header('x-team-id');", 2],
   ]
 );

@@ -2,7 +2,7 @@ const express = require('express');
 const authorizationService = require('../services/authorizationService');
 const router = express.Router();
 const { isObjectIdHex } = require('../utils/objectId');
-const { authenticateToken, authorize } = require('../middleware/auth');
+const { authenticateToken, authorize, requireSuperAdmin } = require('../middleware/auth');
 const TeamType = require('../models/TeamType');
 const Team = require('../models/Team');
 const logger = require('../services/loggerService');
@@ -195,11 +195,13 @@ router.get(
   }
 );
 
-// Create a new team type
+// Create a new team type. Team types are one catalogue for every union, so only
+// a super admin adds to it; the admin panel offers "create" to super admins
+// only. authorize('teams.manage') let any team leader add to it.
 router.post(
   '/',
   authenticateToken,
-  authorize('teams.manage'),
+  requireSuperAdmin,
   async (req, res) => {
     try {
       const { name, description } = req.body;
@@ -366,11 +368,11 @@ router.delete(
   }
 );
 
-// Initialize default team types
+// Initialize default team types (the system-wide catalogue: super admin only)
 router.post(
   '/initialize',
   authenticateToken,
-  authorize('teams.manage'),
+  requireSuperAdmin,
   async (req, res) => {
     try {
       await TeamType.createDefaultTypes(req.user._id);

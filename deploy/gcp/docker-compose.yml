@@ -12,8 +12,9 @@ services:
       - .env.backend
     ports:
       - "127.0.0.1:5000:5000"
-      # Switch-over step: snswserver reaches the API here over Tailscale.
-      # - "100.107.227.13:5000:5000"
+      # snswserver's acs-api-proxy reaches the production API here over Tailscale
+      # (switched over 2026-12-11).
+      - "100.107.227.13:5000:5000"
     volumes:
       - acs-logs:/app/logs
       - type: bind

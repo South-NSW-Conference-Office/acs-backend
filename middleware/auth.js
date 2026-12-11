@@ -107,11 +107,7 @@ const authenticateToken = async (req, res, next) => {
 // hierarchicalAuthService. Returns { role: null, permissions: [] } when the
 // user has no org-level assignments or the referenced roles can't be resolved.
 const resolveOrgLevelPermissions = async (user) => {
-  const allAssignments = [
-    ...(user.unionAssignments || []),
-    ...(user.conferenceAssignments || []),
-    ...(user.churchAssignments || []),
-  ];
+  const allAssignments = authorizationService.liveOrgAssignments(user);
 
   if (allAssignments.length === 0) {
     return { role: null, permissions: [] };
@@ -160,6 +156,38 @@ const resolveOrgLevelPermissions = async (user) => {
   };
 };
 
+// A permission that only reads: `teams.read`, `team.view`, `church.view:own`.
+const isReadPermission = (permission) => {
+  const [, action = ''] = String(permission).split(':')[0].split('.');
+  return action === 'read' || action === 'view';
+};
+
+// The read permissions of the user's team role, as a role authorize() can stand
+// on when the user has no org-level role. Every team role reads the same things
+// (models/User.js getPermissionsForTeam), so the first active team speaks for
+// all, as it did before. Null role when the user is in no active team.
+const teamReadPermissions = async (user) => {
+  const first = (user.teamAssignments || []).find(
+    (assignment) => assignment.teamId && assignment.status === 'active'
+  );
+  if (!first) return { role: null, permissions: [] };
+
+  const teamId = first.teamId._id || first.teamId;
+  const team = await user.getPermissionsForTeam(teamId);
+  if (!team?.teamRole) return { role: null, permissions: [] };
+
+  return {
+    role: {
+      id: team.teamRole,
+      name: team.teamRole,
+      displayName: team.teamRole.charAt(0).toUpperCase() + team.teamRole.slice(1),
+      level: 'team',
+    },
+    permissions: team.permissions.filter(isReadPermission),
+    teamId,
+  };
+};
+
 const authorize = (requiredPermission = {}) => {
   return async (req, res, next) => {
     try {
@@ -182,62 +210,27 @@ const authorize = (requiredPermission = {}) => {
           },
           permissions: ['*'],
         };
-        req.unionId = req.headers['x-union-id'] || null;
-        req.conferenceId = req.headers['x-conference-id'] || null;
-        req.churchId = req.headers['x-church-id'] || null;
         return next();
       }
 
-      // For hierarchical context, try to get from headers
-      const unionId = req.headers['x-union-id'];
-      const conferenceId = req.headers['x-conference-id'];
-      const churchId = req.headers['x-church-id'];
-
-      // Determine the most specific context provided
+      // An org-level role (union, conference or church) decides. A team role
+      // adds only its read permissions: it is scoped to its own team, and the
+      // routes that act on a team check it there (authorizeWithTeam). This took
+      // the first active team role as the user's global role instead, so a team
+      // leader's "teams.manage" passed authorize('teams.manage') on the
+      // system-wide team-type catalogue, and a church admin who also sat in a
+      // team as a plain member lost every church-admin permission.
+      const orgPermissions = await resolveOrgLevelPermissions(req.user);
+      const teamPermissions = await teamReadPermissions(req.user);
 
       let userPermissions = { role: null, permissions: [] };
-
-      // TEAM-CENTRIC AUTHORIZATION - Get permissions from team assignments
-      if (req.user.teamAssignments && req.user.teamAssignments.length > 0) {
-        // Use primary team or first active team for permissions
-        const primaryTeamAssignment = req.user.teamAssignments.find(
-          (assignment) => assignment.teamId && assignment.status === 'active'
-        );
-
-        if (primaryTeamAssignment) {
-          const teamPermissions = await req.user.getPermissionsForTeam(
-            primaryTeamAssignment.teamId._id || primaryTeamAssignment.teamId
-          );
-
-          if (teamPermissions && teamPermissions.teamRole) {
-            userPermissions = {
-              role: {
-                id: teamPermissions.teamRole,
-                name: teamPermissions.teamRole,
-                displayName:
-                  teamPermissions.teamRole.charAt(0).toUpperCase() +
-                  teamPermissions.teamRole.slice(1),
-                level: 'team',
-              },
-              permissions: teamPermissions.permissions,
-              teamId:
-                primaryTeamAssignment.teamId._id ||
-                primaryTeamAssignment.teamId,
-            };
-          }
-        }
-      }
-
-      // ORG-LEVEL FALLBACK - Resolve role from union/conference/church assignments
-      // when the user has no team assignments (e.g. a newly granted Church Admin
-      // who has not yet joined a team). Without this fallback, any org-level
-      // admin with zero team memberships gets 403 "No role assigned" from every
-      // route that uses authorize(), even if their org role grants the permission.
-      if (!userPermissions.role) {
-        const orgPermissions = await resolveOrgLevelPermissions(req.user);
-        if (orgPermissions.role) {
-          userPermissions = orgPermissions;
-        }
+      if (orgPermissions.role) {
+        userPermissions = {
+          ...orgPermissions,
+          permissions: [...new Set([...orgPermissions.permissions, ...teamPermissions.permissions])],
+        };
+      } else if (teamPermissions.role) {
+        userPermissions = teamPermissions;
       }
 
       if (!userPermissions.role) {
@@ -261,9 +254,6 @@ const authorize = (requiredPermission = {}) => {
       }
 
       req.userPermissions = userPermissions;
-      req.unionId = unionId;
-      req.conferenceId = conferenceId;
-      req.churchId = churchId;
       next();
     } catch (error) {
       return res.status(500).json({
@@ -405,7 +395,11 @@ const validateOrganizationContext = async (req, res, next) => {
   }
 };
 
-// New middleware to authorize with team context
+// Authorize against the team named in the URL (:teamId), the team the handler
+// acts on. The X-Team-Id header and body.teamId used to win over it, so a plain
+// member of one team sent their own team in the header and read, or deleted the
+// banner of, a team in another union. The admin panel sends X-Team-Id equal to
+// the URL's team; it is ignored.
 const authorizeWithTeam = (requiredPermission = {}) => {
   return async (req, res, next) => {
     try {
@@ -416,71 +410,52 @@ const authorizeWithTeam = (requiredPermission = {}) => {
         });
       }
 
-      const teamId =
-        req.headers['x-team-id'] || req.params.teamId || req.body.teamId;
+      const teamId = req.params.teamId;
+      if (!teamId) {
+        return authorize(requiredPermission)(req, res, next);
+      }
 
-      // If team context is provided
-      if (teamId) {
-        const teamPermissions = await req.user.getPermissionsForTeam(teamId);
-
-        if (!teamPermissions.teamRole) {
-          // No team assignment — but that is membership, not authority.
-          // getPermissionsForTeam only ever reports whether the user belongs to
-          // the team, and a church admin governs every team in their church
-          // without being a member of any of them. Without this fallback,
-          // creating a team in your own church and then opening it answered 403
-          // "No access to this team", which the panel renders as "Team Not Found".
-          //
-          // Anything that is not a plain read is treated as a write, so a verb
-          // this middleware has not seen before ('teams.manage_members') is gated
-          // tightly rather than waved through.
-          const [, verb] = String(requiredPermission).split('.');
-          const action = verb === 'read' ? 'read' : 'manage';
-
-          const allowedByHierarchy =
-            await hierarchicalAuthService.canUserManageEntityById(
-              req.user,
-              'team',
-              teamId,
-              action
-            );
-
-          if (!allowedByHierarchy) {
-            return res.status(403).json({
-              success: false,
-              message: 'No access to this team',
-            });
-          }
-
-          // Authorized by hierarchy rather than membership, so there is no team
-          // role or team-scoped permission set to attach.
-          req.teamId = teamId;
-          return next();
-        }
-
-        // Check team-scoped permissions
-        const hasPermission = checkPermissionWithScope(
-          teamPermissions.permissions,
-          requiredPermission,
-          'team',
-          { teamId, teamRole: teamPermissions.teamRole }
-        );
-
-        if (!hasPermission) {
-          return res.status(403).json({
-            success: false,
-            message: 'Insufficient permissions',
-          });
-        }
-
+      // An active membership of this team, with a role that grants the action.
+      const teamPermissions = await req.user.getPermissionsForTeam(teamId);
+      if (
+        teamPermissions.teamRole &&
+        checkPermissionWithScope(teamPermissions.permissions, requiredPermission, 'team', {
+          teamId,
+          teamRole: teamPermissions.teamRole,
+        })
+      ) {
         req.teamPermissions = teamPermissions;
         req.teamId = teamId;
         req.churchId = teamPermissions.church; // Set church context from team
-        next();
-      } else {
-        // Fall back to standard authorization
-        return authorize(requiredPermission)(req, res, next);
+        return next();
       }
+
+      // Otherwise authority over the team: a church admin governs every team in
+      // their church without belonging to any, and a church admin who is also a
+      // plain member of one keeps that authority. Anything that is not a plain
+      // read is treated as a write, so a verb this middleware has not seen before
+      // ('teams.manage_members') is gated tightly rather than waved through.
+      const [, verb] = String(requiredPermission).split('.');
+      const action = verb === 'read' ? 'read' : 'manage';
+
+      const allowedByHierarchy = await hierarchicalAuthService.canUserManageEntityById(
+        req.user,
+        'team',
+        teamId,
+        action
+      );
+
+      if (!allowedByHierarchy) {
+        return res.status(403).json({
+          success: false,
+          message: teamPermissions.teamRole ? 'Insufficient permissions' : 'No access to this team',
+        });
+      }
+
+      // Authorized by hierarchy rather than membership, so there is no team role
+      // or team-scoped permission set to attach.
+      req.teamId = teamId;
+      return next();
     } catch (error) {
       return res.status(500).json({
         success: false,
