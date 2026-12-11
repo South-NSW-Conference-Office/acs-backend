@@ -373,8 +373,10 @@ userSchema.methods.getOrganizationalScope = async function () {
 
 // Get user permissions for a specific team
 userSchema.methods.getPermissionsForTeam = async function (teamId) {
-  // Check if user is super admin
-  if (this.isSuperAdmin) {
+  // Check if user is super admin. Required here, not at the top: the service
+  // loads other models, and a model should load without the services.
+  const authorizationService = require('../services/authorizationService');
+  if (authorizationService.isSuperAdmin(this)) {
     return {
       teamRole: 'super_admin',
       permissions: ['*'],

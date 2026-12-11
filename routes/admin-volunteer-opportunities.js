@@ -149,7 +149,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const user = req.user;
     const query = { status: 'active' };
-    const isSuperAdmin = user.isSuperAdmin === true;
+    const isSuperAdmin = authorizationService.isSuperAdmin(user);
 
     if (!isSuperAdmin) {
       const churchIds = (user.teamAssignments || [])
@@ -219,7 +219,7 @@ router.post(
 
     // Check if user has permission to manage this service
     const user = req.user;
-    const isSuperAdmin = user.isSuperAdmin === true;
+    const isSuperAdmin = authorizationService.isSuperAdmin(user);
 
     if (!isSuperAdmin) {
       const churchIds = (user.teamAssignments || [])

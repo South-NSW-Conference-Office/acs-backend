@@ -1,5 +1,6 @@
 const User = require('../models/User');
 const Team = require('../models/Team');
+const authorizationService = require('./authorizationService');
 const UniversalAssignmentService = require('./universalAssignmentService');
 const {
   AppError,
@@ -455,7 +456,7 @@ class UserService {
       }
 
       // Super admins can access all teams
-      if (user.isSuperAdmin) {
+      if (authorizationService.isSuperAdmin(user)) {
         const allTeams = await Team.find({ isActive: true }).select('_id');
         return allTeams.map((team) => team._id.toString());
       }
@@ -511,7 +512,7 @@ class UserService {
       }
 
       // Super admins can access all users
-      if (requestingUser.isSuperAdmin) {
+      if (authorizationService.isSuperAdmin(requestingUser)) {
         return true;
       }
 

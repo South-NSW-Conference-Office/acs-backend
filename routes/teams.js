@@ -1,12 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
-const {
-  authenticateToken,
-  authorizeHierarchical,
-  // authorizeTeamAccess,
-  // requireSuperAdmin
-} = require('../middleware/hierarchicalAuth');
+const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {
@@ -21,7 +16,11 @@ function validateObjectId(paramName) {
     next();
   };
 }
-const { authorize, authorizeWithTeam } = require('../middleware/auth');
+const {
+  authenticateToken,
+  authorize,
+  authorizeWithTeam,
+} = require('../middleware/auth');
 const { checkRoleQuota } = require('../middleware/quotaCheck');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const { upload, handleUploadError } = require('../middleware/uploadMiddleware');

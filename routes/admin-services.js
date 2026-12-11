@@ -1,4 +1,5 @@
 const express = require('express');
+const authorizationService = require('../services/authorizationService');
 const router = express.Router();
 const mongoose = require('mongoose');
 const Service = require('../models/Service');
@@ -15,7 +16,7 @@ const {
 } = require('../middleware/serviceAuth');
 
 async function getServiceScopeQuery(user) {
-  if (user.isSuperAdmin) return {};
+  if (authorizationService.isSuperAdmin(user)) return {};
 
   const teams = await getManageableTeams(user);
   const teamIds = teams.map((team) => team._id);
@@ -54,7 +55,7 @@ router.use(authenticateToken);
 router.get('/permissions', async (req, res) => {
   try {
     // For super admin, give full permissions
-    if (req.user.isSuperAdmin) {
+    if (authorizationService.isSuperAdmin(req.user)) {
       return res.json({
         success: true,
         permissions: {
@@ -155,7 +156,7 @@ router.get('/', async (req, res) => {
     } = req.query;
 
     // Check if user is super admin
-    const isSuperAdmin = req.user.isSuperAdmin;
+    const isSuperAdmin = authorizationService.isSuperAdmin(req.user);
 
     const query = await getServiceScopeQuery(req.user);
 
@@ -354,7 +355,7 @@ router.get('/types', async (req, res) => {
 router.get('/organizations', async (req, res) => {
   try {
     const Team = require('../models/Team');
-    const teams = req.user.isSuperAdmin
+    const teams = authorizationService.isSuperAdmin(req.user)
       ? await Team.find({ isActive: true }).select('name category').limit(50)
       : await getManageableTeams(req.user);
 
@@ -723,9 +724,9 @@ router.get('/stories', async (req, res) => {
     } = req.query;
 
     // For super admin, show all stories
-    const query = req.user.isSuperAdmin ? {} : { teamId: { $exists: false } }; // Empty result for non-super admin
+    const query = authorizationService.isSuperAdmin(req.user) ? {} : { teamId: { $exists: false } }; // Empty result for non-super admin
 
-    if (organization && req.user.isSuperAdmin) {
+    if (organization && authorizationService.isSuperAdmin(req.user)) {
       query.teamId = organization;
     }
 

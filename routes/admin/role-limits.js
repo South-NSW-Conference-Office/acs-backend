@@ -6,6 +6,7 @@ const {
   requireSuperAdmin,
 } = require('../../middleware/auth');
 const logger = require('../../services/loggerService');
+const authorizationService = require('../../services/authorizationService');
 
 const router = express.Router();
 
@@ -28,7 +29,7 @@ router.get('/', authenticateToken, requireSuperAdmin, async (req, res) => {
           currentLimit: role.quotaLimits.maxUsers,
           currentCount,
           description: role.description,
-          isSystem: role.isSystem || role.name === 'super_admin',
+          isSystem: role.isSystem || authorizationService.isSuperAdminRole(role),
         };
       })
     );

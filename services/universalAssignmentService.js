@@ -1,5 +1,6 @@
 const User = require('../models/User');
 const Team = require('../models/Team');
+const authorizationService = require('./authorizationService');
 const {
   AppError,
   NotFoundError,
@@ -222,7 +223,7 @@ class UniversalAssignmentService {
       }
 
       // Super admins can assign to any team
-      if (admin.isSuperAdmin) {
+      if (authorizationService.isSuperAdmin(admin)) {
         return Team.find({ isActive: true })
           .populate('churchId', 'name')
           .sort({ name: 1 });
@@ -260,7 +261,7 @@ class UniversalAssignmentService {
       }
 
       // Super admins can assign to any team
-      if (admin.isSuperAdmin) {
+      if (authorizationService.isSuperAdmin(admin)) {
         return true;
       }
 

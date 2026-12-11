@@ -1,13 +1,14 @@
 const express = require('express');
+const authorizationService = require('../services/authorizationService');
 const mongoose = require('mongoose');
 const { body, validationResult, query } = require('express-validator');
 const Union = require('../models/Union');
 const MediaFile = require('../models/MediaFile');
 const {
   authenticateToken,
-  authorizeHierarchical,
   requireSuperAdmin,
-} = require('../middleware/hierarchicalAuth');
+} = require('../middleware/auth');
+const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const storageService = require('../services/storageService');
@@ -853,7 +854,7 @@ router.put(
       }
 
       // Check if user has access to this media file
-      const isCurrentUserSuperAdmin = req.user.isSuperAdmin === true;
+      const isCurrentUserSuperAdmin = authorizationService.isSuperAdmin(req.user);
       const isOwner = mediaFile.uploadedBy._id.toString() === req.user.id;
 
       if (!isCurrentUserSuperAdmin && !isOwner) {
