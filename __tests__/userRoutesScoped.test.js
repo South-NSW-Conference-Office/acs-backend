@@ -100,6 +100,15 @@ beforeEach(() => {
     person('conf-admin', {
       conferenceAssignments: [{ conference: CONF_A1._id, role: ROLES.conference_admin._id }],
     }),
+    person('expired-conf-admin', {
+      conferenceAssignments: [
+        {
+          conference: CONF_A1._id,
+          role: ROLES.conference_admin._id,
+          expiresAt: new Date(Date.now() - 24 * 3600 * 1000),
+        },
+      ],
+    }),
     person('church-admin', atChurch(CHURCH_A1X, 'church_admin')),
     person('viewer', atChurch(CHURCH_A1X, 'church_viewer')),
   ]);
@@ -276,5 +285,16 @@ describe('GET /api/users/:userId', () => {
     const res = await as('church-admin').get('/api/users/conf-admin');
 
     expect(res.status).toBe(403);
+  });
+});
+
+describe('a conference admin whose assignment has expired', () => {
+  it('can no longer read or delete the users of that conference', async () => {
+    const read = await as('expired-conf-admin').get('/api/users/church-admin');
+    const remove = await as('expired-conf-admin').delete('/api/users/viewer');
+
+    expect(read.status).toBe(403);
+    expect(remove.status).toBe(403);
+    expect(stored('viewer')).toBeDefined();
   });
 });

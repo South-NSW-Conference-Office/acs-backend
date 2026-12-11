@@ -23,16 +23,40 @@ class AuthorizationService {
       return true;
     }
 
-    // Check all hierarchical assignments for super_admin role
-    const allAssignments = [
+    return this.liveOrgAssignments(user).some((assignment) =>
+      this.isSuperAdminRole(assignment.role)
+    );
+  }
+
+  /**
+   * Whether an assignment still grants anything: one past its expiresAt does not.
+   * @param {Object} assignment - A union, conference or church assignment
+   * @param {Date} [now]
+   * @returns {Boolean}
+   */
+  isLiveAssignment(assignment, now = new Date()) {
+    return (
+      Boolean(assignment) &&
+      (!assignment.expiresAt || new Date(assignment.expiresAt) > now)
+    );
+  }
+
+  /**
+   * The union, conference and church assignments that still grant something.
+   * Everything that resolves a user's role or place in the hierarchy reads them
+   * through here, so an expired grant counts nowhere (lint:
+   * acs/org-assignments-via-service).
+   * @param {Object} user - User object
+   * @returns {Array} - Live assignments, union first, then conference, then church
+   */
+  liveOrgAssignments(user) {
+    if (!user) return [];
+    const now = new Date();
+    return [
       ...(user.unionAssignments || []),
       ...(user.conferenceAssignments || []),
       ...(user.churchAssignments || []),
-    ];
-
-    return allAssignments.some((assignment) =>
-      this.isSuperAdminRole(assignment.role)
-    );
+    ].filter((assignment) => this.isLiveAssignment(assignment, now));
   }
 
   /**
@@ -318,7 +342,7 @@ class AuthorizationService {
     if (idOf(caller) === idOf(target)) return action === 'read';
     if (this.isSuperAdmin(target)) return false;
 
-    const authority = authorityOf(caller, action);
+    const authority = authorityOf(caller, action, this);
     const positions = positionsOf(target);
     if (positions.length === 0) {
       return action === 'assign' && authority.length > 0;
@@ -349,7 +373,7 @@ class AuthorizationService {
     if (this.isSuperAdmin(caller)) return true;
     if (!isRole(role) || !entity?.hierarchyPath) return false;
 
-    return authorityOf(caller, 'assign').some(
+    return authorityOf(caller, 'assign', this).some(
       (held) =>
         isWithin(entity.hierarchyPath, held.path) && isBelow(role, held.role)
     );
@@ -418,7 +442,7 @@ function positionsOf(user) {
       positions.push({
         path: assignment[entity]?.hierarchyPath,
         role: assignment.role,
-        expiresAt: assignment.expiresAt,
+        assignment,
       });
     }
   }
@@ -428,21 +452,21 @@ function positionsOf(user) {
   return positions;
 }
 
-// The positions that let a user take `action` on other users. A permission
+// The positions that let a user take `action` on other users: live
+// (service.isLiveAssignment) union, conference and church roles. A permission
 // scoped to a team (users.read:team) gives nothing here: the team routes check
 // those.
-function authorityOf(user, action) {
-  const now = new Date();
+function authorityOf(user, action, service) {
   const grants = (permission) =>
     permission === '*' ||
     (permission.startsWith('users.') &&
       !permission.endsWith(':team') &&
       (action === 'read' || !permission.startsWith('users.read')));
   return positionsOf(user).filter(
-    ({ path, role, expiresAt }) =>
+    ({ path, role, assignment }) =>
       path &&
       isRole(role) &&
-      (!expiresAt || new Date(expiresAt) > now) &&
+      service.isLiveAssignment(assignment) &&
       (role.permissions || []).some(grants)
   );
 }
