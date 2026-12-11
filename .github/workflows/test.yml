@@ -44,7 +44,9 @@ jobs:
           node-version: 22
           # GitHub's cache never downloads on morpheus and stalls the job.
           cache: ${{ !vars.CI_RUNNER && 'npm' || '' }}
-      - run: npm ci --ignore-scripts
+      # The lock file is written by npm 11, and Node 22 ships npm 10, which rejects it.
+      # Same as the Dockerfile (2e131ba).
+      - run: npm install -g npm@11 && npm ci --ignore-scripts
       - run: npm test
 
   ci:
