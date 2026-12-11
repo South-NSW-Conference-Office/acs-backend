@@ -273,10 +273,13 @@ router.post(
         });
       }
 
-      const canCreate = await hierarchicalAuthService.canUserManageEntity(
+      // A team is level 3. Asking canUserManageEntity about the church's own path
+      // instead tested `churches.create`, which a church admin does not hold and
+      // should not — so creating a team in their own church was refused.
+      const canCreate = await hierarchicalAuthService.canUserCreateUnder(
         req.user,
         church.hierarchyPath,
-        'create'
+        3
       );
 
       if (!canCreate) {
@@ -508,10 +511,15 @@ router.delete(
         });
       }
 
-      // Check permissions
+      // Check permissions. Pass the team's own hierarchy path and name the
+      // action: this previously passed team.churchId, a bare ObjectId, which
+      // canUserManageEntity reads as a level-0 path matching nobody's subtree —
+      // so it denied every non-super-admin. The action was omitted too, on a
+      // delete route.
       const hasPermission = await hierarchicalAuthService.canUserManageEntity(
         req.user,
-        team.churchId
+        team.hierarchyPath,
+        'delete'
       );
 
       if (!hasPermission) {

@@ -7,6 +7,7 @@ const VolunteerRole = require('../models/VolunteerRole');
 const Story = require('../models/Story');
 // const Organization = require('../models/Organization'); // REMOVED - Using hierarchical models
 const { authenticateToken } = require('../middleware/auth');
+const logger = require('../services/loggerService');
 const {
   canManageService,
   requireServicePermission,
@@ -267,8 +268,16 @@ router.get('/:id/full', validateObjectId('id'), async (req, res) => {
       return res.status(404).json({ error: 'Service not found' });
     }
 
-    // Check if user can view this service (super admin only for now)
-    if (!req.user.isSuperAdmin) {
+    // "Super admin only for now" was a placeholder that outlived its "for now":
+    // it refused every church and conference admin the details of a service in
+    // their own church, which is the complaint this file exists to serve.
+    // canManageService answers the question properly — by team assignment or by
+    // hierarchy — and is already what getServiceScopeQuery above scopes with.
+    //
+    // teamId is populated here, so hand over the id rather than the document.
+    const serviceTeamId = service.teamId?._id ?? service.teamId;
+
+    if (!(await canManageService(req.user, serviceTeamId, 'services.read'))) {
       return res
         .status(403)
         .json({ error: 'Insufficient permissions to view this service' });
@@ -281,13 +290,19 @@ router.get('/:id/full', validateObjectId('id'), async (req, res) => {
       Story.find({ service: service._id }).sort('-publishedAt').limit(10),
     ]);
 
-    // Check permissions (simplified for super admin)
-    const permissions = {
-      canUpdate: req.user.isSuperAdmin,
-      canDelete: req.user.isSuperAdmin,
-      canManage: req.user.isSuperAdmin,
-      canCreateStories: req.user.isSuperAdmin,
-    };
+    // These four drive whether the panel offers Edit, Delete and photo upload at
+    // all. Hardcoded to isSuperAdmin, they were false for every church admin, so
+    // even a service they could open rendered read-only — "cannot upload or edit
+    // minor details", exactly as reported.
+    const [canUpdate, canDelete, canManage, canCreateStories] =
+      await Promise.all([
+        canManageService(req.user, serviceTeamId, 'services.update'),
+        canManageService(req.user, serviceTeamId, 'services.delete'),
+        canManageService(req.user, serviceTeamId, 'services.manage'),
+        canManageService(req.user, serviceTeamId, 'stories.create'),
+      ]);
+
+    const permissions = { canUpdate, canDelete, canManage, canCreateStories };
 
     res.json({
       success: true,
@@ -411,6 +426,70 @@ router.post(
       }
 
       res.status(500).json({ error: 'Failed to create service' });
+    }
+  }
+);
+
+/**
+ * PATCH /api/admin/services/:id/primary-image/focus
+ * Set where the banner is centred vertically when it gets cropped.
+ *
+ * Deliberately separate from PUT /:id, which assigns `primaryImage` wholesale from
+ * the request body — posting just a focal point there would blank the url, key and
+ * alt alongside it.
+ */
+router.patch(
+  '/:id/primary-image/focus',
+  validateObjectId('id'),
+  requireServicePermission('services.update'),
+  async (req, res) => {
+    try {
+      const { focalY } = req.body;
+
+      if (
+        typeof focalY !== 'number' ||
+        !Number.isFinite(focalY) ||
+        focalY < 0 ||
+        focalY > 100
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'focalY must be a number between 0 and 100',
+        });
+      }
+
+      const service = await Service.findById(req.params.id);
+
+      if (!service) {
+        return res.status(404).json({ error: 'Service not found' });
+      }
+
+      // Positioning nothing is almost certainly a mistake on the caller's side, and
+      // silently storing a focal point for an absent image would hide it.
+      if (!service.primaryImage?.url) {
+        return res.status(400).json({
+          success: false,
+          message: 'This service has no banner image to position',
+        });
+      }
+
+      service.primaryImage.focalY = focalY;
+      service.updatedBy = req.user._id;
+      await service.save();
+
+      return res.json({
+        success: true,
+        message: 'Banner position updated successfully',
+        image: service.primaryImage,
+      });
+    } catch (error) {
+      logger.error('Failed to update banner focal point', {
+        serviceId: req.params.id,
+        error: error.message,
+      });
+      return res
+        .status(500)
+        .json({ error: 'Failed to update banner position' });
     }
   }
 );
@@ -566,7 +645,7 @@ router.put(
         // Delete old primary image if exists
         if (service.primaryImage?.key) {
           const storageService = require('../services/storageService');
-          await storageService.deleteImage(service.primaryImage.key);
+          await storageService.releaseImage(service.primaryImage.key);
         }
 
         // Update service with selected media file
