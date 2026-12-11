@@ -1,6 +1,7 @@
 const Team = require('../models/Team');
 const User = require('../models/User');
 const hierarchicalAuthService = require('./hierarchicalAuthService');
+const { isObjectIdHex } = require('../utils/objectId');
 
 class TeamService {
   /**
@@ -171,7 +172,7 @@ class TeamService {
         typeof value === 'object' &&
         !Array.isArray(value) &&
         !(value instanceof Date) &&
-        !require('mongoose').Types.ObjectId.isValid(value)
+        !isObjectIdHex(value)
       ) {
         // Flatten nested object to dot-notation
         for (const [subKey, subVal] of Object.entries(value)) {

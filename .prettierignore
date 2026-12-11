@@ -18,3 +18,6 @@ logs/
 # Package manager
 package-lock.json
 pnpm-lock.yaml
+
+# Written by ESLint (--suppress-rule, --prune-suppressions)
+eslint-suppressions.json

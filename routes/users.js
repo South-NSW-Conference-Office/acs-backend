@@ -400,6 +400,9 @@ router.get('/:userId/roles', authorize('users.read'), async (req, res) => {
           },
         },
       })
+      .populate('unionAssignments.role unionAssignments.union')
+      .populate('conferenceAssignments.role conferenceAssignments.conference')
+      .populate('churchAssignments.role churchAssignments.church')
       .select('-password');
 
     if (!user) {
@@ -409,7 +412,14 @@ router.get('/:userId/roles', authorize('users.read'), async (req, res) => {
       });
     }
 
-    res.json(user.organizations);
+    // This answered with user.organizations, a field the User schema no longer
+    // has, so the body was empty.
+    res.json({
+      unionAssignments: user.unionAssignments,
+      conferenceAssignments: user.conferenceAssignments,
+      churchAssignments: user.churchAssignments,
+      teamAssignments: user.teamAssignments,
+    });
   } catch (error) {
     // Error fetching user roles
     res.status(500).json({
@@ -1077,7 +1087,7 @@ router.get(
       }
 
       // Check if user is super admin
-      if (user.isSuperAdmin) {
+      if (authorizationService.isSuperAdmin(user)) {
         return res.json({
           role: {
             id: 'super_admin',
@@ -1124,8 +1134,10 @@ router.delete('/:userId', authorize('users.delete'), async (req, res) => {
       });
     }
 
-    // Find user
-    const user = await User.findById(userId);
+    // Find user. Roles are populated so a super admin by role assignment counts.
+    const user = await User.findById(userId).populate(
+      'unionAssignments.role conferenceAssignments.role churchAssignments.role'
+    );
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -1141,16 +1153,12 @@ router.delete('/:userId', authorize('users.delete'), async (req, res) => {
       });
     }
 
-    // Prevent deletion of users with higher-level roles
+    // Prevent deletion of users with higher-level roles. This read the removed
+    // `organizations` field, so it never fired and anyone with users.delete
+    // could delete a super admin.
     const userHasHigherRole =
-      user.organizations?.some((org) => {
-        return (
-          org.role?.name === 'super_admin' &&
-          !req.user.organizations?.some(
-            (reqOrg) => reqOrg.role?.name === 'super_admin'
-          )
-        );
-      }) || false;
+      authorizationService.isSuperAdmin(user) &&
+      !authorizationService.isSuperAdmin(req.user);
 
     if (userHasHigherRole) {
       return res.status(403).json({
@@ -1322,11 +1330,13 @@ router.get('/:userId/teams', authorize('users.read'), async (req, res) => {
       });
     }
 
+    // A team belongs to a church. This populated the team's organizationId,
+    // which Team does not have, so mongoose threw for anyone in a team.
     const user = await User.findById(userId).populate({
       path: 'teamAssignments.teamId',
       populate: {
-        path: 'organizationId',
-        select: 'name type',
+        path: 'churchId',
+        select: 'name',
       },
     });
 

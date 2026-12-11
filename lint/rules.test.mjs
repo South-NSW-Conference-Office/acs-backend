@@ -1,0 +1,212 @@
+// Each rule must fail on the code its fix commit removed and pass on the code it added.
+import { after, describe, it } from 'node:test';
+import { RuleTester } from 'eslint';
+import { plugin } from './rules.mjs';
+
+RuleTester.describe = describe;
+RuleTester.it = it;
+RuleTester.itOnly = it.only;
+RuleTester.afterAll = after;
+
+const tester = new RuleTester({ languageOptions: { ecmaVersion: 'latest', sourceType: 'commonjs' } });
+
+const run = (name, valid, invalid) =>
+  tester.run(name, plugin.rules[name], {
+    valid: valid.map((code) => ({ code })),
+    invalid: invalid.map(([code, errors]) => ({ code, errors })),
+  });
+
+run(
+  'no-user-organizations',
+  [
+    // fc378f6, 81cdf62
+    'const isSuperAdmin = authorizationService.isSuperAdmin(req.user);',
+    "User.find({ $or: [{ isSuperAdmin: true }, { 'churchAssignments.role': roleId }] }).populate('unionAssignments.role conferenceAssignments.role');",
+    // The response field is built from assignments, and stripping the field from updates is fine.
+    'res.json({ organizations: assignmentSummary(user) });',
+    'delete updates.organizations;',
+    // Permission keys are not schema paths.
+    "const keys = ['organizations.create', 'organizations.*']; checkPermission(perms, 'organizations.read');",
+  ],
+  [
+    // fc378f6 routes/teams.js
+    ["const isSuperAdmin = req.user.isSuperAdmin || (req.user.organizations && req.user.organizations.some((org) => org.role));", 2],
+    // 6284d4b routes/auth.js
+    ['if (user.organizations.length > 0) { const primary = user.organizations[0]; }', 2],
+    // 81cdf62 routes/superAdmin.js
+    ["User.find({ $or: [{ isSuperAdmin: true }, { 'organizations.role': { $exists: true } }] });", 1],
+    ["User.find(query).populate('organizations.organization').populate('organizations.role');", 2],
+    ["user.populate('organizations.organization organizations.role primaryOrganization');", 1],
+    ["User.findById(id).populate({ path: 'organizations.role' });", 1],
+    ['const roles = targetUser.organizations.map((org) => org.role);', 1],
+  ]
+);
+
+run(
+  'no-objectid-isvalid',
+  [
+    // 6c9e95e middleware/quotaCheck.js
+    'const role = isObjectIdHex(value) ? Role.findById(value) : Role.findOne({ name: value });',
+  ],
+  [
+    ['const role = mongoose.Types.ObjectId.isValid(roleId) ? Role.findById(roleId) : Role.findOne({ name: roleId });', 1],
+    ['if (!ObjectId.isValid(id)) return;', 1],
+    ['if (!mongoose.isValidObjectId(id)) return;', 1],
+  ]
+);
+
+run(
+  'authorize-before-user-permissions',
+  [
+    // c18349d routes/auth.js
+    `router.post('/resend-verification', authenticateToken, authorize('users.update'), [body('userId').isMongoId()], async (req, res) => {
+      res.json(req.userPermissions.permissions);
+    });`,
+    `router.get('/', authenticateToken, [authorizeWithTeam('users.read')], asyncHandler(async (req, res) => {
+      res.json(req.userPermissions?.permissions);
+    }));`,
+    // A map lookup inside an authorized handler is not a route.
+    `router.get('/x', authorize('a'), (req, res) => res.json(cache.get(req.userPermissions.role)));`,
+  ],
+  [
+    [
+      `router.post('/resend-verification', authenticateToken, [body('userId').isMongoId()], async (req, res) => {
+        const hasPermission = checkPermission(req.userPermissions.permissions, 'users.update');
+      });`,
+      1,
+    ],
+    [`router.get('/x', authenticateToken, (req, res) => res.json(cache.get(req.userPermissions.role)));`, 1],
+  ]
+);
+
+run(
+  'error-handler-has-four-params',
+  [
+    // 3a1f3bc index.js
+    "app.use((error, req, res, next) => { res.status(500).json({ message: 'Internal server error' }); });",
+    'const handleUploadError = (err, req, res, next) => next(err); module.exports = { handleUploadError };',
+    // Not exported and not passed to use(): a private helper.
+    'const sendErrorDev = (err, req, res) => res.json(err); module.exports = { other };',
+    'app.use((req, res) => res.status(404).end());',
+  ],
+  [
+    ["app.use((error, req, res) => { res.status(500).json({ message: 'Internal server error' }); });", 1],
+    ['router.use(function (err, req, res) { res.end(); });', 1],
+    ['const globalErrorHandler = (err, req, res) => res.end(); module.exports = { globalErrorHandler };', 1],
+    ['module.exports.onError = (err, req, res) => res.end();', 1],
+  ]
+);
+
+const TEAM = "const Team = require('../models/Team');\n";
+const model = (name) => `const ${name} = require('../models/${name}');\n`;
+run(
+  'mongoose-paths',
+  [
+    // 6b9dd0f routes/teams.js (with the leftover 'type' dropped), 77cfda5
+    TEAM + "Team.find({}).populate('churchId', 'name').select('name description category churchId leaderId location memberCount banner profilePhoto tags createdAt');",
+    TEAM + "Team.findById(id).populate('churchId', 'name').populate('leaderId', 'name email');",
+    TEAM + "Team.findOne(q).select('-hierarchyPath +settings.visibility banner.url');",
+    // Not a query on a known model: nothing to check.
+    "user.populate('anything'); Unknown.find().select('whatever');",
+    // 7663391: a loaded document's populate is checked against its model.
+    model('PageContent') + "async function f(id) { const page = await PageContent.findById(id); await page.populate('createdBy', 'name email'); }",
+    model('Story') + "async function f(data) { const story = new Story(data); await story.populate({ path: 'service', select: 'name teamId', populate: { path: 'teamId', select: 'name' } }); }",
+    // A reassigned variable could hold anything: not checked.
+    model('PageContent') + "async function f(id, other) { let page = await PageContent.findById(id); page = other; await page.populate('anything'); }",
+    // Nested populates are checked against the model the outer path refers to.
+    model('User') + "User.findById(id).populate({ path: 'teamAssignments.teamId', populate: { path: 'churchId', select: 'name' } });",
+  ],
+  [
+    [TEAM + "Team.find({}).populate('churchId', 'name').select('name description churchId members services coverImage profileImage createdAt');", 3],
+    [TEAM + "Team.findById(id).populate('churchId', 'name').populate('members.userId', 'name email');", 1],
+    [TEAM + "Team.findById(id).populate({ path: 'leaderId', select: 'firstName lastName' });", 2],
+    // 7663391 routes/admin/page-content.js
+    [model('PageContent') + "async function f(id) { const page = await PageContent.findById(id); await page.populate('createdBy', 'firstName lastName email'); }", 2],
+    // The removed routes/services.js: Story has no teamId.
+    [model('Story') + "async function f(data) { const story = new Story(data); await story.populate('teamId', 'name category'); }", 1],
+    // routes/admin-volunteer-opportunities.js before cdbaa6a
+    [model('VolunteerRole') + "async function f(id) { const opportunity = await VolunteerRole.findById(id).populate('service'); await opportunity.populate('organization', 'name type'); }", 1],
+    [model('VolunteerRole') + "VolunteerRole.find(q).populate({ path: 'service', select: 'name type organization', populate: { path: 'organization', select: 'name type' } });", 2],
+    // c4c5f8e routes/users.js: Team has no organizationId.
+    [model('User') + "User.findById(id).populate({ path: 'teamAssignments.teamId', populate: { path: 'organizationId', select: 'name type' } });", 1],
+  ]
+);
+
+run(
+  'super-admin-via-service',
+  [
+    'if (authorizationService.isSuperAdmin(req.user)) next();',
+    'const isSuperAdmin = authorizationService.isSuperAdmin(user);',
+    // Managing the stored flag itself.
+    'if (authorizationService.hasSuperAdminFlag(user)) return; user.isSuperAdmin = true;',
+    'delete updates.isSuperAdmin;',
+    'User.countDocuments({ isSuperAdmin: true }); res.json({ isSuperAdmin: false });',
+    // Naming the role, not deciding who holds it.
+    "Role.findOne({ name: 'super_admin' }); res.json({ role: { id: 'super_admin', name: 'super_admin' } });",
+    'const isSystem = role.isSystem || authorizationService.isSuperAdminRole(role);',
+    // Levels other than 0, and a 0 that is not a level.
+    'if (userLevel > requiredLevel) return; if (count === 0) return;',
+  ],
+  [
+    // routes/superAdmin.js, routes/media.js, middleware/auth.js before the fix
+    ['if (!req.user || !req.user.isSuperAdmin) return res.status(403).end();', 1],
+    ['const isCurrentUserSuperAdmin = req.user.isSuperAdmin === true;', 1],
+    ['const hasSuperAdminRole = req.user.isSuperAdmin;', 1],
+    // Other spellings of the same read.
+    ["if (user['isSuperAdmin']) {}", 1],
+    ['if (user[`isSuperAdmin`]) {}', 1],
+    ['const { isSuperAdmin } = req.user;', 1],
+    ['const canManage = ({ isSuperAdmin }) => Boolean(isSuperAdmin);', 1],
+    ['const { user: { isSuperAdmin } } = req;', 1],
+    ['if (req.user?.isSuperAdmin) {}', 1],
+    ['req.user.isSuperAdmin?.();', 1],
+    ["if (req.user.get('isSuperAdmin')) {}", 1],
+    ['const ok = !!admin.isSuperAdmin || admin.isSuperAdmin == true;', 2],
+    // services/hierarchicalAuthService.js and routes/users.js before the fix
+    ["if (roleName === 'super_admin') return 0;", 1],
+    ["const higher = user.organizations?.some((org) => org.role?.name === 'super_admin');", 1],
+    ["assignments.some(({ role }) => role?.name === 'super_admin');", 1],
+    ["if (['super_admin'].includes(a.role?.name)) {}", 1],
+    ["switch (assignment.role.name) { case 'super_admin': break; }", 1],
+    // middleware/hierarchicalAuth.js requireSuperAdmin and routes/auth.js before the fix:
+    // union_admin is level 0 too.
+    ['if (userLevel !== 0) return res.status(403).end();', 1],
+    ['if (hierarchyLevel === 0) { permissions = ["*"]; }', 1],
+    ['async function gate(req, next) { if (await hierarchicalAuthService.getUserHighestLevel(req.user) === 0) next(); }', 1],
+    ['if (level > 0 && userPath) query.hierarchyPath = userPath;', 1],
+  ]
+);
+
+run(
+  'auth-middleware-from-auth-js',
+  [
+    "const { authenticateToken, requireSuperAdmin } = require('../middleware/auth');",
+    "const { authenticateToken } = require('../../middleware/auth.js');",
+    "const requireSuperAdmin = require('../middleware/auth').requireSuperAdmin;",
+    "const auth = require('../middleware/auth'); const requireSuperAdmin = auth.requireSuperAdmin; router.use(auth.authenticateToken);",
+    "const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');",
+    // Booleans and other helpers are not gates.
+    'const isSuperAdmin = authorizationService.isSuperAdmin(user); const logSuperAdminAction = async () => {};',
+  ],
+  [
+    // middleware/hierarchicalAuth.js and routes/superAdmin.js before the fix
+    ['const authenticateToken = async (req, res, next) => { next(); };', 1],
+    ['const requireSuperAdmin = async (req, res, next) => { if (req.userLevel !== 0) return res.status(403).end(); next(); };', 1],
+    ['async function requireSuperAdmin(req, res, next) { next(); }', 1],
+    ['const validateOrganizationContext = function (req, res, next) { next(); };', 1],
+    // routes/unions.js before the fix
+    ["const { authenticateToken, authorizeHierarchical, requireSuperAdmin } = require('../middleware/hierarchicalAuth');", 2],
+    ["const { authenticateToken: auth } = require('../middleware/hierarchicalAuth');", 1],
+    // Renamed gates and other ways to write a copy.
+    ['const requireSuperAdminRole = async (req, res, next) => next();', 1],
+    ['function ensureSuperAdmin(req, res, next) { next(); }', 1],
+    ['const isSuperAdmin = async (user) => (await hierarchicalAuthService.getUserHighestLevel(user)) === 0;', 1],
+    ['exports.requireSuperAdmin = async (req, res, next) => next();', 1],
+    ['module.exports = { authenticateToken: (req, res, next) => next() };', 1],
+    ['router.use(function requireSuperAdmin(req, res, next) { next(); });', 1],
+    ['class Gate { static authenticateToken(req, res, next) {} }', 1],
+    // Reaching the gate through another module's object.
+    ["const hierarchicalAuth = require('../middleware/hierarchicalAuth'); router.get('/x', hierarchicalAuth.requireSuperAdmin);", 1],
+    ["router.get('/x', require('../middleware/hierarchicalAuth').authenticateToken);", 1],
+  ]
+);

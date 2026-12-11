@@ -1,6 +1,7 @@
 const express = require('express');
+const authorizationService = require('../services/authorizationService');
 const router = express.Router();
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 const { authenticateToken, authorize } = require('../middleware/auth');
 const TeamType = require('../models/TeamType');
 const Team = require('../models/Team');
@@ -10,7 +11,7 @@ const logger = require('../services/loggerService');
 function validateObjectId(paramName) {
   return (req, res, next) => {
     const value = req.params[paramName];
-    if (value && !mongoose.Types.ObjectId.isValid(value)) {
+    if (value && !isObjectIdHex(value)) {
       return res.status(400).json({
         success: false,
         message: `Invalid ${paramName} format`,
@@ -31,7 +32,7 @@ router.get(
       const { includeInactive, includeTeamCounts } = req.query;
 
       // Verify the user is requesting their own data or has admin permissions
-      if (req.user._id.toString() !== userId && !req.user.isSuperAdmin) {
+      if (req.user._id.toString() !== userId && !authorizationService.isSuperAdmin(req.user)) {
         return res.status(403).json({
           success: false,
           message: 'Unauthorized to access team types for this user',

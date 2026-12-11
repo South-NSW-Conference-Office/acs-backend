@@ -12,74 +12,6 @@ const { ipKeyGenerator } = require('express-rate-limit');
  * Creates rate limiters for different endpoints
  */
 class RateLimiterFactory {
-  // Pre-created limiters for role-based access
-  static userEnumerationLimiters = new Map();
-  static searchLimiters = new Map();
-  static dynamicLimiters = new Map();
-
-  /**
-   * Initialize all role-based limiters
-   */
-  static initializeRoleBasedLimiters() {
-    // Define role configurations
-    const roles = [
-      {
-        name: 'super_admin',
-        userEnum: { max: 1000, windowMs: 15 * 60 * 1000 },
-        search: { max: 300, windowMs: 60 * 1000 },
-      },
-      {
-        name: 'union_admin',
-        userEnum: { max: 100, windowMs: 15 * 60 * 1000 },
-        search: { max: 150, windowMs: 60 * 1000 },
-      },
-      {
-        name: 'conference_admin',
-        userEnum: { max: 100, windowMs: 15 * 60 * 1000 },
-        search: { max: 150, windowMs: 60 * 1000 },
-      },
-      {
-        name: 'church_pastor',
-        userEnum: { max: 50, windowMs: 15 * 60 * 1000 },
-        search: { max: 60, windowMs: 60 * 1000 },
-      },
-      {
-        name: 'default',
-        userEnum: { max: 100, windowMs: 15 * 60 * 1000 },
-        search: { max: 60, windowMs: 60 * 1000 },
-      },
-    ];
-
-    // Pre-create user enumeration limiters
-    roles.forEach((role) => {
-      this.userEnumerationLimiters.set(
-        role.name,
-        this.createLimiter({
-          windowMs: role.userEnum.windowMs,
-          max: role.userEnum.max,
-          message: 'Too many user queries, please try again later.',
-          keyGenerator: (req) => {
-            const ip = ipKeyGenerator(req);
-            return `users:${req.user?._id?.toString() || ip}`;
-          },
-        })
-      );
-
-      this.searchLimiters.set(
-        role.name,
-        this.createLimiter({
-          windowMs: role.search.windowMs,
-          max: role.search.max,
-          message: 'Too many search requests, please slow down.',
-          keyGenerator: (req) => {
-            const ip = ipKeyGenerator(req);
-            return `search:${req.user?._id?.toString() || ip}`;
-          },
-        })
-      );
-    });
-  }
-
   /**
    * Create a basic rate limiter
    * @param {Object} options - Rate limiter options
@@ -137,29 +69,6 @@ class RateLimiterFactory {
   });
 
   /**
-   * User enumeration limiter - prevent data scraping (role-aware)
-   */
-  static userEnumerationLimiter = (req, res, next) => {
-    // Initialize limiters if not already done
-    if (this.userEnumerationLimiters.size === 0) {
-      this.initializeRoleBasedLimiters();
-    }
-
-    // Determine rate limiter based on user role
-    let limiterKey = 'default';
-
-    if (req.user) {
-      const userRole = req.user.organizations?.[0]?.role?.name;
-      if (this.userEnumerationLimiters.has(userRole)) {
-        limiterKey = userRole;
-      }
-    }
-
-    const limiter = this.userEnumerationLimiters.get(limiterKey);
-    return limiter(req, res, next);
-  };
-
-  /**
    * API general limiter - standard rate limiting
    */
   static apiLimiter = this.createLimiter({
@@ -210,29 +119,6 @@ class RateLimiterFactory {
   });
 
   /**
-   * Search/query limiter - for data-intensive operations (role-aware)
-   */
-  static searchLimiter = (req, res, next) => {
-    // Initialize limiters if not already done
-    if (this.searchLimiters.size === 0) {
-      this.initializeRoleBasedLimiters();
-    }
-
-    // Determine rate limiter based on user role
-    let limiterKey = 'default';
-
-    if (req.user) {
-      const userRole = req.user.organizations?.[0]?.role?.name;
-      if (this.searchLimiters.has(userRole)) {
-        limiterKey = userRole;
-      }
-    }
-
-    const limiter = this.searchLimiters.get(limiterKey);
-    return limiter(req, res, next);
-  };
-
-  /**
    * Admin operation limiter - for sensitive admin actions
    */
   static adminOperationLimiter = this.createLimiter({
@@ -267,54 +153,6 @@ class RateLimiterFactory {
       return `email:${email}`;
     },
   });
-
-  /**
-   * Dynamic rate limiter based on user role
-   */
-  static createDynamicLimiter(baseOptions = {}) {
-    // Pre-create limiters for each role if not already done
-    const optionsKey = JSON.stringify(baseOptions);
-    if (!this.dynamicLimiters.has(optionsKey)) {
-      const roleLimiters = new Map();
-
-      const roles = [
-        { name: 'super_admin', max: 1000 },
-        { name: 'union_admin', max: 500 },
-        { name: 'conference_admin', max: 500 },
-        { name: 'church_admin', max: 200 },
-        { name: 'default', max: 50 },
-      ];
-
-      roles.forEach((role) => {
-        roleLimiters.set(
-          role.name,
-          this.createLimiter({
-            ...baseOptions,
-            max: role.max,
-            keyGenerator: (req) =>
-              req.user?._id?.toString() || ipKeyGenerator(req),
-          })
-        );
-      });
-
-      this.dynamicLimiters.set(optionsKey, roleLimiters);
-    }
-
-    return (req, res, next) => {
-      const roleLimiters = this.dynamicLimiters.get(optionsKey);
-      let limiterKey = 'default';
-
-      if (req.user) {
-        const userRole = req.user.organizations?.[0]?.role?.name;
-        if (roleLimiters.has(userRole)) {
-          limiterKey = userRole;
-        }
-      }
-
-      const limiter = roleLimiters.get(limiterKey);
-      return limiter(req, res, next);
-    };
-  }
 
   /**
    * Sliding window rate limiter for more accurate limiting
@@ -369,8 +207,6 @@ class RateLimiterFactory {
  * @param {Express.Application} app - Express app
  */
 function applyRateLimiters(app) {
-  // Initialize role-based limiters at app startup
-  RateLimiterFactory.initializeRoleBasedLimiters();
   // Health check endpoint can have basic rate limiting to prevent abuse
   app.use('/health', RateLimiterFactory.publicLimiter);
 

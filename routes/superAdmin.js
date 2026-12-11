@@ -2,7 +2,10 @@ const express = require('express');
 const { body, query, validationResult } = require('express-validator');
 const User = require('../models/User');
 const Role = require('../models/Role');
-const { authenticateToken } = require('../middleware/auth');
+const {
+  authenticateToken,
+  requireSuperAdmin,
+} = require('../middleware/auth');
 const authorizationService = require('../services/authorizationService');
 const { AuditLog } = require('../middleware/auditLog');
 
@@ -41,25 +44,6 @@ function assignmentSummary(user) {
       assignedAt: assignment.assignedAt,
     }));
 }
-
-// Middleware to ensure only super admins can access these routes
-const requireSuperAdmin = async (req, res, next) => {
-  try {
-    if (!req.user || !req.user.isSuperAdmin) {
-      return res.status(403).json({
-        success: false,
-        message: 'Super admin access required',
-      });
-    }
-    next();
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Internal server error',
-      err: error.message,
-    });
-  }
-};
 
 // Log super admin actions for audit trail
 const logSuperAdminAction = async (
@@ -152,7 +136,7 @@ router.get('/users', authenticateToken, requireSuperAdmin, async (req, res) => {
           id: user._id,
           name: user.name,
           email: user.email,
-          isSuperAdmin: user.isSuperAdmin || false,
+          isSuperAdmin: authorizationService.hasSuperAdminFlag(user),
           avatar: user.avatar,
           organizations: assignmentSummary(user),
           createdAt: user.createdAt,
@@ -218,7 +202,7 @@ router.post(
       }
 
       // Check if already super admin
-      if (user.isSuperAdmin) {
+      if (authorizationService.hasSuperAdminFlag(user)) {
         return res.status(400).json({
           success: false,
           message: 'User is already a super admin',
@@ -244,7 +228,7 @@ router.post(
           id: user._id,
           name: user.name,
           email: user.email,
-          isSuperAdmin: user.isSuperAdmin,
+          isSuperAdmin: authorizationService.hasSuperAdminFlag(user),
         },
       });
     } catch (error) {
@@ -297,7 +281,7 @@ router.post(
       }
 
       // Check if not super admin
-      if (!user.isSuperAdmin) {
+      if (!authorizationService.hasSuperAdminFlag(user)) {
         return res.status(400).json({
           success: false,
           message: 'User is not a super admin',
@@ -337,7 +321,7 @@ router.post(
           id: user._id,
           name: user.name,
           email: user.email,
-          isSuperAdmin: user.isSuperAdmin,
+          isSuperAdmin: authorizationService.hasSuperAdminFlag(user),
         },
       });
     } catch (error) {

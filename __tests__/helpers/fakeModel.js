@@ -1,0 +1,155 @@
+// A stand-in for a mongoose model over an in-memory array, for route tests that
+// must not touch a database.
+//
+// Filters run through sift, the query matcher mongoose itself depends on (pinned
+// by mongoose, so it is always installed). A filter on a path the documents do
+// not have therefore matches what MongoDB would match: `{ 'organizations.role':
+// id }` finds nobody, and `{ teamId: { $exists: false } }` finds everybody.
+//
+// populate(path, select) swaps an id for the document it names when the test
+// registered the target model under that path in `refs`, keeping only the
+// selected fields (plus _id) as mongoose does. It does not reproduce mongoose's
+// refusal to populate a path the schema lacks; acs/mongoose-paths checks that.
+const sift = require('sift').default;
+
+const sameId = (a, b) => String(a?._id ?? a) === String(b?._id ?? b);
+
+function fakeModel(initialDocs = [], refs = {}) {
+  // `new Model(fields)` gives an unsaved document; save() stores it.
+  let created = 0;
+  const model = function FakeModel(fields) {
+    created += 1;
+    return asDocument({ _id: created.toString(16).padStart(24, 'f'), ...fields });
+  };
+  model.docs = [...initialDocs];
+  model.refs = refs;
+
+  // Each read hands out a copy, so a route that edits a document changes the
+  // store only when it calls save().
+  const asDocument = (stored) => {
+    if (!stored) return null;
+    const doc = { ...stored };
+    Object.defineProperties(doc, {
+      save: {
+        value: async () => {
+          const index = model.docs.findIndex((d) => sameId(d, doc));
+          if (index === -1) model.docs.push({ ...doc });
+          else model.docs[index] = { ...doc };
+          return doc;
+        },
+      },
+      populate: {
+        value: async (arg, select) => {
+          populateInto(model, doc, select ? { path: arg, select } : arg);
+          return doc;
+        },
+      },
+      toObject: { value: () => ({ ...doc }) },
+    });
+    return doc;
+  };
+
+  const query = (read) => {
+    const populates = [];
+    let pick = null;
+    const chain = {
+      populate: (arg, select) => {
+        populates.push(select ? { path: arg, select } : arg);
+        return chain;
+      },
+      select: () => chain,
+      sort: () => chain,
+      skip: () => chain,
+      limit: () => chain,
+      lean: () => chain,
+      distinct: (field) => {
+        pick = field;
+        return chain;
+      },
+      then: (resolve, reject) => {
+        try {
+          const found = read();
+          const docs = (Array.isArray(found) ? found : [found])
+            .filter(Boolean)
+            .map(asDocument);
+          for (const doc of docs) {
+            for (const arg of populates) populateInto(model, doc, arg);
+          }
+          if (pick) return resolve(docs.map((doc) => doc[pick]));
+          return resolve(Array.isArray(found) ? docs : (docs[0] ?? null));
+        } catch (error) {
+          return reject ? reject(error) : Promise.reject(error);
+        }
+      },
+    };
+    return chain;
+  };
+
+  Object.assign(model, {
+    reset(docs) {
+      model.docs = [...docs];
+    },
+    find: (filter = {}) => query(() => model.docs.filter(sift(filter))),
+    findOne: (filter = {}) =>
+      query(() => model.docs.find(sift(filter)) ?? null),
+    findById: (id) =>
+      query(() => model.docs.find((d) => sameId(d, id)) ?? null),
+    countDocuments: async (filter = {}) =>
+      model.docs.filter(sift(filter)).length,
+    findByIdAndDelete: async (id) => {
+      const index = model.docs.findIndex((d) => sameId(d, id));
+      return index === -1 ? null : model.docs.splice(index, 1)[0];
+    },
+    updateOne: async () => ({ acknowledged: true }),
+  });
+  return model;
+}
+
+// Replaces the id at `parts` (a dotted path, which may pass through arrays,
+// like 'churchAssignments.role') with the document it names.
+function replaceRef(holder, parts, resolve) {
+  const [head, ...rest] = parts;
+  const value = holder[head];
+  if (value == null) return;
+  const step = (item) => {
+    if (rest.length === 0) return resolve(item);
+    const copy = { ...item };
+    replaceRef(copy, rest, resolve);
+    return copy;
+  };
+  holder[head] = Array.isArray(value) ? value.map(step) : step(value);
+}
+
+// Keeps _id and the fields a populate select names ('name email'); a select of
+// exclusions ('-password') drops those fields instead.
+function pickFields(found, select) {
+  const fields = typeof select === 'string' ? select.split(/\s+/).filter(Boolean) : [];
+  if (fields.length === 0) return { ...found };
+  if (fields.every((field) => field.startsWith('-'))) {
+    const copy = { ...found };
+    for (const field of fields) delete copy[field.slice(1)];
+    return copy;
+  }
+  const picked = { _id: found._id };
+  for (const field of fields) if (field in found) picked[field] = found[field];
+  return picked;
+}
+
+function populateInto(model, doc, arg) {
+  const path = typeof arg === 'string' ? arg : arg.path;
+  for (const name of path.split(/\s+/).filter(Boolean)) {
+    const target = model.refs[name];
+    if (!target) continue;
+    replaceRef(doc, name.split('.'), (id) => {
+      const found = target.docs.find((d) => sameId(d, id));
+      if (!found) return id;
+      const populated = pickFields(found, typeof arg === 'object' ? arg.select : undefined);
+      if (typeof arg === 'object' && arg.populate) {
+        populateInto(target, populated, arg.populate);
+      }
+      return populated;
+    });
+  }
+}
+
+module.exports = { fakeModel };

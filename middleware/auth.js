@@ -160,7 +160,7 @@ const authorize = (requiredPermission = {}) => {
       }
 
       // Check if user is super admin first
-      if (req.user.isSuperAdmin) {
+      if (authorizationService.isSuperAdmin(req.user)) {
         // Super admins have all permissions regardless of hierarchical entity
         req.userPermissions = {
           role: {
@@ -326,7 +326,9 @@ const checkPermission = (userPermissions, requiredPermission) => {
   return matchesScoped;
 };
 
-// Middleware to ensure only super admins can access system-level operations
+// The one super-admin gate. A super admin holds the isSuperAdmin flag or a
+// super_admin role assignment (authorizationService.isSuperAdmin). Never gate on
+// hierarchy level 0: union_admin sits at level 0 too.
 const requireSuperAdmin = async (req, res, next) => {
   try {
     if (!req.user) {
@@ -336,10 +338,7 @@ const requireSuperAdmin = async (req, res, next) => {
       });
     }
 
-    // Check if user has super admin role - simplified for team-centric approach
-    const hasSuperAdminRole = req.user.isSuperAdmin;
-
-    if (!hasSuperAdminRole) {
+    if (!authorizationService.isSuperAdmin(req.user)) {
       return res.status(403).json({
         success: false,
         message: 'Super admin access required',

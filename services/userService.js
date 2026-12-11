@@ -1,5 +1,6 @@
 const User = require('../models/User');
 const Team = require('../models/Team');
+const authorizationService = require('./authorizationService');
 const UniversalAssignmentService = require('./universalAssignmentService');
 const {
   AppError,
@@ -344,63 +345,6 @@ class UserService {
     }
   }
 
-  // Update user
-  static async updateUser(
-    id,
-    updates,
-    userPermissions = {},
-    requestingUserId = null
-  ) {
-    try {
-      const user = await User.findById(id);
-      if (!user) {
-        throw new NotFoundError('User');
-      }
-
-      // Check permissions
-      const canAccess = await this.canUserAccessUser(
-        requestingUserId,
-        id,
-        userPermissions
-      );
-      if (!canAccess) {
-        throw new AppError('Insufficient permissions to update this user', 403);
-      }
-
-      // Validate email uniqueness if changed
-      if (updates.email && updates.email !== user.email) {
-        const existingUser = await User.findOne({ email: updates.email });
-        if (existingUser) {
-          throw new ConflictError('User with this email already exists');
-        }
-      }
-
-      // Remove sensitive fields from updates
-      const { ...safeUpdates } = updates;
-      delete safeUpdates.password;
-      delete safeUpdates.organizations;
-
-      // Update user
-      Object.assign(user, safeUpdates);
-      await user.save();
-
-      await user.populate(
-        'organizations.organization organizations.role primaryOrganization'
-      );
-
-      const userObj = user.toObject();
-      delete userObj.password;
-
-      return {
-        ...userObj,
-        id: userObj._id.toString(),
-      };
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw new AppError('Failed to update user', 500);
-    }
-  }
-
   // TEAM ASSIGNMENT METHODS - Replacing organizational assignment
 
   // Assign user to team
@@ -455,7 +399,7 @@ class UserService {
       }
 
       // Super admins can access all teams
-      if (user.isSuperAdmin) {
+      if (authorizationService.isSuperAdmin(user)) {
         const allTeams = await Team.find({ isActive: true }).select('_id');
         return allTeams.map((team) => team._id.toString());
       }
@@ -511,7 +455,7 @@ class UserService {
       }
 
       // Super admins can access all users
-      if (requestingUser.isSuperAdmin) {
+      if (authorizationService.isSuperAdmin(requestingUser)) {
         return true;
       }
 

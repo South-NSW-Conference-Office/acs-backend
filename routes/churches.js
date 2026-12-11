@@ -3,10 +3,8 @@ const { body, validationResult, query } = require('express-validator');
 const Church = require('../models/Church');
 const Conference = require('../models/Conference');
 const MediaFile = require('../models/MediaFile');
-const {
-  authenticateToken,
-  authorizeHierarchical,
-} = require('../middleware/hierarchicalAuth');
+const { authenticateToken } = require('../middleware/auth');
+const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const storageService = require('../services/storageService');
@@ -30,11 +28,11 @@ function escapeRegex(str) {
 
 // ── Helper functions ─────────────────────────────────────────────────────────
 
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(req, res, next) {
-  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+  if (!isObjectIdHex(req.params.id)) {
     return res.status(400).json({
       success: false,
       message: 'Invalid Church ID format',
@@ -150,7 +148,7 @@ function invalidateChurchCache() {
  */
 router.get('/public/:id', async (req, res) => {
   try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    if (!isObjectIdHex(req.params.id)) {
       return res
         .status(400)
         .json({ success: false, message: 'Invalid Church ID format' });

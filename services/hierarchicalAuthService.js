@@ -45,9 +45,11 @@ class HierarchicalAuthorizationService {
       return 999; // No access
     }
 
-    // Check if user has isSuperAdmin flag set directly
-    if (user.isSuperAdmin === true) {
-      return 0; // Super admin is highest level
+    // Super admin is the highest level. Level 0 does not mean super admin, though:
+    // union_admin is level 0 too. Decide super admin with
+    // authorizationService.isSuperAdmin(user).
+    if (authorizationService.isSuperAdmin(user)) {
+      return 0;
     }
 
     // Combine all hierarchical assignments
@@ -65,13 +67,6 @@ class HierarchicalAuthorizationService {
 
     for (const orgAssignment of allAssignments) {
       const role = orgAssignment.role;
-
-      // Handle both populated and string role references
-      const roleName = role?.name || role;
-
-      if (roleName === 'super_admin') {
-        return 0; // Super admin is highest level
-      }
 
       // Get role object if we have string reference
       let roleObj = role;

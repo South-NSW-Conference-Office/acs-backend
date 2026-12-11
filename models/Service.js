@@ -337,7 +337,7 @@ serviceSchema.statics.findAccessibleServices = async function (
     ),
     status: 'active',
   })
-    .populate('teamId', 'name type')
+    .populate('teamId', 'name category')
     .populate('churchId', 'name')
     .sort({ name: 1 });
 
@@ -355,7 +355,7 @@ serviceSchema.statics.findByTeam = async function (
   }
 
   const services = await this.find(query)
-    .populate('teamId', 'name type')
+    .populate('teamId', 'name category')
     .populate('churchId', 'name')
     .sort({ name: 1 });
 
@@ -373,7 +373,7 @@ serviceSchema.statics.findByChurch = async function (
   }
 
   const services = await this.find(query)
-    .populate('teamId', 'name type')
+    .populate('teamId', 'name category')
     .populate('churchId', 'name')
     .sort({ name: 1 });
 
@@ -397,7 +397,7 @@ serviceSchema.statics.findNearby = async function (
     },
     status: 'active',
   })
-    .populate('teamId', 'name type')
+    .populate('teamId', 'name category')
     .populate('churchId', 'name')
     .sort({ name: 1 });
 

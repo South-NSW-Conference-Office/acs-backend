@@ -1,6 +1,7 @@
 const express = require('express');
+const authorizationService = require('../services/authorizationService');
 const router = express.Router();
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 const Service = require('../models/Service');
 const ServiceEvent = require('../models/ServiceEvent');
 const VolunteerRole = require('../models/VolunteerRole');
@@ -12,26 +13,14 @@ const {
   canManageService,
   requireServicePermission,
   getManageableTeams,
+  getServiceScopeQuery,
 } = require('../middleware/serviceAuth');
-
-async function getServiceScopeQuery(user) {
-  if (user.isSuperAdmin) return {};
-
-  const teams = await getManageableTeams(user);
-  const teamIds = teams.map((team) => team._id);
-
-  if (teamIds.length === 0) {
-    return { _id: { $in: [] } };
-  }
-
-  return { teamId: { $in: teamIds } };
-}
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {
   return (req, res, next) => {
     const value = req.params[paramName];
-    if (value && !mongoose.Types.ObjectId.isValid(value)) {
+    if (value && !isObjectIdHex(value)) {
       return res.status(400).json({
         success: false,
         message: `Invalid ${paramName} format`,
@@ -54,7 +43,7 @@ router.use(authenticateToken);
 router.get('/permissions', async (req, res) => {
   try {
     // For super admin, give full permissions
-    if (req.user.isSuperAdmin) {
+    if (authorizationService.isSuperAdmin(req.user)) {
       return res.json({
         success: true,
         permissions: {
@@ -155,7 +144,7 @@ router.get('/', async (req, res) => {
     } = req.query;
 
     // Check if user is super admin
-    const isSuperAdmin = req.user.isSuperAdmin;
+    const isSuperAdmin = authorizationService.isSuperAdmin(req.user);
 
     const query = await getServiceScopeQuery(req.user);
 
@@ -354,7 +343,7 @@ router.get('/types', async (req, res) => {
 router.get('/organizations', async (req, res) => {
   try {
     const Team = require('../models/Team');
-    const teams = req.user.isSuperAdmin
+    const teams = authorizationService.isSuperAdmin(req.user)
       ? await Team.find({ isActive: true }).select('name category').limit(50)
       : await getManageableTeams(req.user);
 
@@ -735,22 +724,33 @@ router.get('/stories', async (req, res) => {
       limit = 10,
     } = req.query;
 
-    // For super admin, show all stories
-    const query = req.user.isSuperAdmin ? {} : { teamId: { $exists: false } }; // Empty result for non-super admin
+    // A story belongs to a service, and a service to a team: show the stories of
+    // the services the user may manage, optionally narrowed to one service or to
+    // one team (`organization`). This used to filter on Story.teamId, which does
+    // not exist, so { teamId: { $exists: false } } matched every story.
+    const serviceFilters = [];
+    const scope = await getServiceScopeQuery(req.user);
+    if (Object.keys(scope).length > 0) serviceFilters.push(scope);
+    if (service) serviceFilters.push({ _id: service });
+    if (organization) serviceFilters.push({ teamId: organization });
 
-    if (organization && req.user.isSuperAdmin) {
-      query.teamId = organization;
+    const query = {};
+    if (serviceFilters.length > 0) {
+      query.service = {
+        $in: await Service.find({ $and: serviceFilters }).distinct('_id'),
+      };
     }
-
-    if (service) query.service = service;
     if (status !== 'all') query.status = status;
 
     const skip = (page - 1) * limit;
 
     const [stories, total] = await Promise.all([
       Story.find(query)
-        .populate('service', 'name')
-        .populate('teamId', 'name')
+        .populate({
+          path: 'service',
+          select: 'name teamId',
+          populate: { path: 'teamId', select: 'name' },
+        })
         .populate('createdBy', 'name')
         .sort('-createdAt')
         .skip(skip)
