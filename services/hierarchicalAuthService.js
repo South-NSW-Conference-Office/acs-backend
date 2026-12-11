@@ -29,12 +29,6 @@ const WRITE_ACTIONS = new Set(['create', 'update', 'delete', 'manage']);
  * Implements permission inheritance and scope-based access control
  */
 class HierarchicalAuthorizationService {
-  constructor() {
-    // Cache for user permissions to reduce DB queries
-    this.permissionCache = new Map();
-    this.cacheTimeout = 5 * 60 * 1000; // 5 minutes
-  }
-
   /**
    * Get user's highest hierarchy level (lowest number = highest level)
    * @param {Object} user - User object with populated organizations
@@ -691,41 +685,6 @@ class HierarchicalAuthorizationService {
   }
 
   /**
-   * Validate if user can create entity at specific level
-   * @param {Object} user - User object
-   * @param {String} entityType - Type of entity to create
-   * @param {String} parentPath - Parent entity hierarchy path
-   * @returns {Promise<Boolean>} - True if can create
-   */
-  async canUserCreateEntity(user, entityType, parentPath) {
-    try {
-      const userLevel = await this.getUserHighestLevel(user);
-      const userPath = await this.getUserHierarchyPath(user);
-
-      // Super admin can create anything
-      if (userLevel === 0) {
-        return true;
-      }
-
-      if (!userPath || !parentPath) {
-        return false;
-      }
-
-      // Must be in user's subtree
-      if (!parentPath.startsWith(userPath)) {
-        return false;
-      }
-
-      // Check specific creation rules
-      const targetLevel = this.getEntityCreationLevel(entityType);
-      return this.canLevelManageLevel(userLevel, targetLevel);
-    } catch (error) {
-      // console.error('Error in canUserCreateEntity:', error);
-      return false;
-    }
-  }
-
-  /**
    * Get the level required to create a specific entity type
    * @param {String} entityType - Type of entity
    * @returns {Number} - Required hierarchy level
@@ -746,99 +705,6 @@ class HierarchicalAuthorizationService {
     // every role. A church_admin could create a conference two levels above
     // itself. Only an unknown entityType should fall through to 4.
     return creationLevels[entityType.toLowerCase()] ?? 4;
-  }
-
-  /**
-   * Get inherited permissions for a user based on hierarchy
-   * @param {Object} user - User object with populated organizations
-   * @returns {Promise<Array>} - Array of permission strings
-   */
-  async getInheritedPermissions(user) {
-    if (!user || !user._id) return [];
-
-    const cacheKey = `permissions_${user._id}`;
-    const cached = this.getCachedData(cacheKey);
-    if (cached) return cached;
-
-    try {
-      const permissions = new Set();
-
-      // Get user's highest level and path
-      const userLevel = await this.getUserHighestLevel(user);
-      const userPath = await this.getUserHierarchyPath(user);
-
-      // Super admin gets all permissions
-      if (userLevel === 0) {
-        permissions.add('*');
-        return this.setCachedData(cacheKey, Array.from(permissions));
-      }
-
-      // Get permissions from all role assignments
-      const allAssignments = [
-        ...(user.unionAssignments || []),
-        ...(user.conferenceAssignments || []),
-        ...(user.churchAssignments || []),
-      ];
-
-      for (const orgAssignment of allAssignments) {
-        const rolePermissions = await this.getRolePermissions(
-          orgAssignment.role,
-          userLevel,
-          userPath
-        );
-        rolePermissions.forEach((perm) => permissions.add(perm));
-      }
-
-      // Add level-based implicit permissions
-      const implicitPermissions = this.getImplicitPermissions(userLevel);
-      implicitPermissions.forEach((perm) => permissions.add(perm));
-
-      return this.setCachedData(cacheKey, Array.from(permissions));
-    } catch (error) {
-      // console.error('Error getting inherited permissions:', error);
-      return [];
-    }
-  }
-
-  /**
-   * Get permissions for a specific role with inheritance
-   * @param {Object|String} role - Role object or ID
-   * @param {Number} userLevel - User's hierarchy level
-   * @param {String} userPath - User's hierarchy path
-   * @returns {Promise<Array>} - Array of permissions
-   */
-  async getRolePermissions(role, userLevel) {
-    let roleObj = role;
-    if (typeof role === 'string') {
-      roleObj = await Role.findById(role).populate('permissions');
-    } else if (!role.permissions || !role.permissions[0]?.name) {
-      roleObj = await Role.findById(role._id).populate('permissions');
-    }
-
-    if (!roleObj) return [];
-
-    const permissions = new Set();
-
-    // Add base role permissions
-    roleObj.permissions?.forEach((perm) => {
-      if (typeof perm === 'object' && perm.name) {
-        permissions.add(perm.name);
-      }
-    });
-
-    // Add hierarchy-scoped permissions based on role level
-    if (roleObj.canManage && Array.isArray(roleObj.canManage)) {
-      roleObj.canManage.forEach((managedLevel) => {
-        if (managedLevel > userLevel) {
-          // Add scoped permissions for lower levels
-          permissions.add(`organizations.manage:subordinate`);
-          permissions.add(`teams.manage:subordinate`);
-          permissions.add(`services.manage:subordinate`);
-        }
-      });
-    }
-
-    return Array.from(permissions);
   }
 
   /**
@@ -882,76 +748,6 @@ class HierarchicalAuthorizationService {
     }
 
     return implicitPerms;
-  }
-
-  /**
-   * Check if user has a specific permission with scope
-   * @param {Object} user - User object
-   * @param {String} permission - Permission string (e.g., 'organizations.create')
-   * @param {String} scope - Permission scope ('own', 'subordinate', 'all')
-   * @param {String} targetPath - Target entity hierarchy path
-   * @returns {Promise<Boolean>} - True if user has permission
-   */
-  async hasPermissionWithScope(user, permission, scope, targetPath) {
-    try {
-      const userPermissions = await this.getInheritedPermissions(user);
-
-      // Check for wildcard permissions
-      if (userPermissions.includes('*')) return true;
-
-      // Check exact permission
-      if (userPermissions.includes(permission)) return true;
-
-      // Check scoped permission
-      const scopedPermission = `${permission}:${scope}`;
-      if (userPermissions.includes(scopedPermission)) {
-        // Validate scope constraints
-        return await this.validatePermissionScope(user, scope, targetPath);
-      }
-
-      // Check resource wildcard (e.g., 'organizations.*')
-      const [resource] = permission.split('.');
-      if (userPermissions.includes(`${resource}.*`)) return true;
-      if (userPermissions.includes(`${resource}.*:${scope}`)) {
-        return await this.validatePermissionScope(user, scope, targetPath);
-      }
-
-      return false;
-    } catch (error) {
-      // console.error('Error checking permission with scope:', error);
-      return false;
-    }
-  }
-
-  /**
-   * Validate permission scope constraints
-   * @param {Object} user - User object
-   * @param {String} scope - Permission scope
-   * @param {String} targetPath - Target entity path
-   * @returns {Promise<Boolean>} - True if scope is valid
-   */
-  async validatePermissionScope(user, scope, targetPath) {
-    const userPath = await this.getUserHierarchyPath(user);
-
-    switch (scope) {
-      case 'all':
-        return true;
-
-      case 'subordinate':
-        if (!userPath || !targetPath) return false;
-        // Target must be in user's subtree
-        return HierarchyValidator.isInSubtree(targetPath, userPath);
-
-      case 'own': {
-        if (!userPath || !targetPath) return false;
-        // Target must be directly under user's path
-        const targetParent = HierarchyValidator.getParentPath(targetPath);
-        return targetParent === userPath;
-      }
-
-      default:
-        return false;
-    }
   }
 
   /**
@@ -1001,45 +797,6 @@ class HierarchicalAuthorizationService {
     }
 
     return Array.from(managedLevels).sort();
-  }
-
-  /**
-   * Cache management methods
-   */
-  getCachedData(key) {
-    const cached = this.permissionCache.get(key);
-    if (!cached) return null;
-
-    if (Date.now() - cached.timestamp > this.cacheTimeout) {
-      this.permissionCache.delete(key);
-      return null;
-    }
-
-    return cached.data;
-  }
-
-  setCachedData(key, data) {
-    this.permissionCache.set(key, {
-      data,
-      timestamp: Date.now(),
-    });
-    return data;
-  }
-
-  /**
-   * Clear cache for a specific user
-   * @param {String} userId - User ID
-   */
-  clearUserCache(userId) {
-    const cacheKey = `permissions_${userId}`;
-    this.permissionCache.delete(cacheKey);
-  }
-
-  /**
-   * Clear entire permission cache
-   */
-  clearAllCache() {
-    this.permissionCache.clear();
   }
 }
 

@@ -112,63 +112,6 @@ const authorizeHierarchical = (requiredAction, targetEntityType) => {
 };
 
 /**
- * authorizeTeamAccess
- */
-const authorizeTeamAccess = (requiredAction = 'read') => {
-  return async (req, res, next) => {
-    try {
-      if (!req.user) {
-        return res.status(401).json({
-          success: false,
-          message: 'Authentication required',
-        });
-      }
-
-      const teamId =
-        req.headers['x-team-id'] || req.params.teamId || req.body.teamId;
-
-      if (!teamId) {
-        return res.status(400).json({
-          success: false,
-          message: 'Team context required',
-        });
-      }
-
-      const team = await hierarchicalAuthService.getEntity('team', teamId);
-
-      if (!team) {
-        return res.status(404).json({
-          success: false,
-          message: 'Team not found',
-        });
-      }
-
-      const canAccess = await hierarchicalAuthService.canUserManageEntity(
-        req.user,
-        team.hierarchyPath,
-        requiredAction
-      );
-
-      if (!canAccess) {
-        return res.status(403).json({
-          success: false,
-          message: `Insufficient permissions for ${requiredAction} on team`,
-        });
-      }
-
-      req.teamContext = team;
-      next();
-    } catch (error) {
-      return res.status(500).json({
-        success: false,
-        message: 'Team authorization error',
-        err: error.message,
-      });
-    }
-  };
-};
-
-/**
  * authorizeServiceAccess
  */
 const authorizeServiceAccess = (requiredAction = 'read') => {
@@ -230,6 +173,5 @@ const authorizeServiceAccess = (requiredAction = 'read') => {
 
 module.exports = {
   authorizeHierarchical,
-  authorizeTeamAccess,
   authorizeServiceAccess,
 };
