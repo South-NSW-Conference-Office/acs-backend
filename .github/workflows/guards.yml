@@ -1,0 +1,39 @@
+# Fast static checks, the same command as local: `npm run guards`. It runs ESLint
+# with the bug rules (lint/BUG-RULES.md), the rule and check self-tests, and
+# lint/checks.mjs. Seconds, not minutes. Prettier is not part of it (see
+# lint/BUG-RULES.md).
+# PRs only, drafts included. A staging or main push is a merged PR whose head
+# already passed.
+# Runs where the repository variable CI_RUNNER says: on morpheus when set, on
+# GitHub when not. PR code runs there, so this file must never use secrets,
+# a deploy environment or write access (lint/checks.mjs ci-runner-safe).
+name: Guards
+
+on:
+  pull_request:
+    branches: [staging, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+# A newer push to the PR replaces its old run. PR runs only: that is the
+# author's own branch.
+concurrency:
+  group: guards-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guards:
+    name: Guards
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          # GitHub's cache never downloads on morpheus and stalls the job.
+          cache: ${{ !vars.CI_RUNNER && 'npm' || '' }}
+      - run: npm ci --ignore-scripts
+      - run: npm run guards
