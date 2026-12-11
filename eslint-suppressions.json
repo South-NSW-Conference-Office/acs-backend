@@ -1,9 +1,4 @@
 {
-  "middleware/quotaCheck.js": {
-    "acs/no-user-organizations": {
-      "count": 1
-    }
-  },
   "middleware/rateLimiter.js": {
     "acs/no-user-organizations": {
       "count": 3
