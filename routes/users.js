@@ -6,11 +6,7 @@ const Union = require('../models/Union');
 const Conference = require('../models/Conference');
 const Church = require('../models/Church');
 const UserService = require('../services/userService');
-const {
-  authenticateToken,
-  authorize,
-  validateOrganizationContext,
-} = require('../middleware/auth');
+const { authenticateToken, authorize } = require('../middleware/auth');
 const authorizationService = require('../services/authorizationService');
 const secureQueryBuilder = require('../utils/secureQueryBuilder');
 const { AppError } = require('../middleware/errorHandler');
@@ -173,7 +169,6 @@ async function deriveHierarchicalAssignments(user) {
 
 // Apply authentication to all routes
 router.use(authenticateToken);
-router.use(validateOrganizationContext);
 
 // GET /api/users - Get all users with pagination
 router.get(
@@ -1167,8 +1162,7 @@ router.get(
       }
 
       const { userId } = req.params;
-      const organizationId =
-        req.query.organizationId || req.headers['x-organization-id'];
+      const { organizationId } = req.query;
 
       if (!organizationId) {
         return res.status(400).json({

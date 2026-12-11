@@ -24,7 +24,6 @@ jest.mock('../middleware/auth', () => ({
     next();
   },
   authorize: () => (req, res, next) => next(),
-  validateOrganizationContext: (req, res, next) => next(),
 }));
 jest.mock('../services/emailService', () => ({}));
 jest.mock('../services/userService', () => ({

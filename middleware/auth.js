@@ -357,45 +357,6 @@ const requireSuperAdmin = async (req, res, next) => {
   }
 };
 
-// Middleware to validate organization context
-const validateOrganizationContext = async (req, res, next) => {
-  try {
-    const organizationId = req.headers['x-organization-id'];
-
-    if (!organizationId) {
-      return next(); // No organization context is valid
-    }
-
-    if (!req.user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Authentication required',
-      });
-    }
-
-    const validation = await authorizationService.validateOrganizationContext(
-      req.user,
-      organizationId
-    );
-
-    if (!validation.valid) {
-      return res.status(403).json({
-        success: false,
-        message: validation.error,
-      });
-    }
-
-    req.organizationId = organizationId;
-    next();
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: 'Organization validation error',
-      err: error.message,
-    });
-  }
-};
-
 // Authorize against the team named in the URL (:teamId), the team the handler
 // acts on. The X-Team-Id header and body.teamId used to win over it, so a plain
 // member of one team sent their own team in the header and read, or deleted the
@@ -540,5 +501,4 @@ module.exports = {
   checkPermission,
   checkPermissionWithScope,
   requireSuperAdmin,
-  validateOrganizationContext,
 };

@@ -990,47 +990,4 @@ router.get('/is-auth-hierarchical', authenticateToken, async (req, res) => {
   }
 });
 
-// POST /api/auth/validate-org-access - Validate organization access
-router.post(
-  '/validate-org-access',
-  authenticateToken,
-  [
-    body('organizationId')
-      .isMongoId()
-      .withMessage('Valid organization ID required'),
-  ],
-  async (req, res) => {
-    try {
-      const errors = validationResult(req);
-      if (!errors.isEmpty()) {
-        return res.status(400).json({
-          success: false,
-          message: 'Validation failed',
-          errors: errors.array(),
-        });
-      }
-
-      const { organizationId } = req.body;
-
-      const hasAccess = await authorizationService.validateOrganizationAccess(
-        req.user,
-        organizationId
-      );
-
-      res.json({
-        success: true,
-        hasAccess,
-      });
-    } catch (error) {
-      res.status(500).json({
-        success: false,
-        message: 'Internal server error',
-        ...(process.env.NODE_ENV === 'development'
-          ? { err: error.message }
-          : {}),
-      });
-    }
-  }
-);
-
 module.exports = router;
