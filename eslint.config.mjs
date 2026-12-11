@@ -1,5 +1,6 @@
 import js from '@eslint/js';
 import globals from 'globals';
+import { plugin, ruleConfig } from './lint/rules.mjs';
 
 export default [
   { ignores: ['node_modules/**', 'logs/**', 'uploads/**', 'coverage/**'] },
@@ -11,6 +12,8 @@ export default [
       sourceType: 'commonjs',
       globals: { ...globals.node, ...globals.jest },
     },
+    plugins: { acs: plugin },
+    rules: ruleConfig,
   },
   {
     files: ['**/*.mjs'],

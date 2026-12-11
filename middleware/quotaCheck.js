@@ -1,6 +1,7 @@
 const Role = require('../models/Role');
 const User = require('../models/User');
 const logger = require('../services/loggerService');
+const { isObjectIdHex } = require('../utils/objectId');
 
 /**
  * Look a role up by either its ObjectId or its name.
@@ -21,7 +22,7 @@ const logger = require('../services/loggerService');
 async function findRoleByIdOrName(roleIdOrName) {
   if (!roleIdOrName) return null;
   const value = String(roleIdOrName);
-  return /^[0-9a-fA-F]{24}$/.test(value)
+  return isObjectIdHex(value)
     ? Role.findById(value)
     : Role.findOne({ name: value });
 }
