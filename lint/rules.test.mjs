@@ -56,6 +56,49 @@ run(
 );
 
 run(
+  'no-request-body-as-update',
+  [
+    // routes/users.js PUT /:userId after the fix: named fields only.
+    'const updates = {}; for (const field of editable) { if (req.body[field] !== undefined) updates[field] = req.body[field]; } User.findByIdAndUpdate(userId, { $set: updates });',
+    'const { name, email } = req.body; User.findByIdAndUpdate(id, { $set: { name, email } });',
+    'const data = { name: req.body.name }; const doc = new Service(data); Service.create({ title: req.body.title });',
+    'Object.assign({}, defaults, options); map.set(key, req.body); res.set(header, value);',
+    'const updates = req.body; const keys = Object.keys(updates);',
+  ],
+  [
+    // routes/users.js PUT /:userId before the fix: the body, minus a short deny-list.
+    ['const updates = req.body; delete updates.password; User.findByIdAndUpdate(userId, { $set: updates }, { new: true });', 1],
+    ['User.findByIdAndUpdate(id, { $set: req.body });', 1],
+    ['User.findOneAndUpdate({ _id: id }, req.body);', 1],
+    ['const data = { ...req.body, updatedBy: req.user._id }; Team.updateOne({ _id: id }, { $set: data });', 1],
+    ['const data = Object.assign({}, req.body); User.updateMany(filter, data);', 1],
+    // routes/roles.js PUT /:id before the fix.
+    ['const updates = req.body; Object.assign(role, updates); role.save();', 1],
+    ['user.set(req.body); user.save();', 1],
+    ['const user = new User(req.body); Church.create(req.body);', 2],
+  ]
+);
+
+run(
+  'password-policy-on-write',
+  [
+    // routes/users.js POST / after the fix.
+    "router.post('/', async (req, res) => { if (req.body.password) { const check = validatePassword(req.body.password); if (!check.valid) return; } const { name, email, password } = req.body; UserService.createUser({ name, email, password }); });",
+    // routes/auth.js signin compares, it does not store.
+    "router.post('/signin', async (req, res) => { const { email, password } = req.body; const user = User.findOne({ email }); user.comparePassword(password); });",
+    // A password field that does not come from the request.
+    'const { password } = config; const pw = options.password;',
+  ],
+  [
+    // routes/users.js POST / before the fix.
+    ["router.post('/', async (req, res) => { const { name, email, password } = req.body; const userData = { name, email }; if (password) userData.password = password; UserService.createUser(userData); });", 1],
+    ["router.post('/x', (req, res) => { User.create({ email: req.body.email, password: req.body.password }); });", 1],
+    // A check in another function does not count.
+    ["function check(p) { return validatePassword(p); } router.post('/y', (req, res) => { const { password } = req.body; save(password); });", 1],
+  ]
+);
+
+run(
   'authorize-before-user-permissions',
   [
     // c18349d routes/auth.js
@@ -208,48 +251,5 @@ run(
     // Reaching the gate through another module's object.
     ["const hierarchicalAuth = require('../middleware/hierarchicalAuth'); router.get('/x', hierarchicalAuth.requireSuperAdmin);", 1],
     ["router.get('/x', require('../middleware/hierarchicalAuth').authenticateToken);", 1],
-  ]
-);
-
-run(
-  'no-request-body-as-update',
-  [
-    // routes/users.js PUT /:userId after the fix: named fields only.
-    'const updates = {}; for (const field of editable) { if (req.body[field] !== undefined) updates[field] = req.body[field]; } User.findByIdAndUpdate(userId, { $set: updates });',
-    'const { name, email } = req.body; User.findByIdAndUpdate(id, { $set: { name, email } });',
-    'const data = { name: req.body.name }; const doc = new Service(data); Service.create({ title: req.body.title });',
-    'Object.assign({}, defaults, options); map.set(key, req.body); res.set(header, value);',
-    'const updates = req.body; const keys = Object.keys(updates);',
-  ],
-  [
-    // routes/users.js PUT /:userId before the fix: the body, minus a short deny-list.
-    ['const updates = req.body; delete updates.password; User.findByIdAndUpdate(userId, { $set: updates }, { new: true });', 1],
-    ['User.findByIdAndUpdate(id, { $set: req.body });', 1],
-    ['User.findOneAndUpdate({ _id: id }, req.body);', 1],
-    ['const data = { ...req.body, updatedBy: req.user._id }; Team.updateOne({ _id: id }, { $set: data });', 1],
-    ['const data = Object.assign({}, req.body); User.updateMany(filter, data);', 1],
-    // routes/roles.js PUT /:id before the fix.
-    ['const updates = req.body; Object.assign(role, updates); role.save();', 1],
-    ['user.set(req.body); user.save();', 1],
-    ['const user = new User(req.body); Church.create(req.body);', 2],
-  ]
-);
-
-run(
-  'password-policy-on-write',
-  [
-    // routes/users.js POST / after the fix.
-    "router.post('/', async (req, res) => { if (req.body.password) { const check = validatePassword(req.body.password); if (!check.valid) return; } const { name, email, password } = req.body; UserService.createUser({ name, email, password }); });",
-    // routes/auth.js signin compares, it does not store.
-    "router.post('/signin', async (req, res) => { const { email, password } = req.body; const user = User.findOne({ email }); user.comparePassword(password); });",
-    // A password field that does not come from the request.
-    'const { password } = config; const pw = options.password;',
-  ],
-  [
-    // routes/users.js POST / before the fix.
-    ["router.post('/', async (req, res) => { const { name, email, password } = req.body; const userData = { name, email }; if (password) userData.password = password; UserService.createUser(userData); });", 1],
-    ["router.post('/x', (req, res) => { User.create({ email: req.body.email, password: req.body.password }); });", 1],
-    // A check in another function does not count.
-    ["function check(p) { return validatePassword(p); } router.post('/y', (req, res) => { const { password } = req.body; save(password); });", 1],
   ]
 );

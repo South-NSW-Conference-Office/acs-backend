@@ -96,6 +96,120 @@ const noObjectIdIsValid = {
   },
 };
 
+// --- no-request-body-as-update ---
+
+const isRequestBody = (node) =>
+  node?.type === 'MemberExpression' &&
+  propertyName(node) === 'body' &&
+  node.object.type === 'Identifier' &&
+  /^req(uest)?$/.test(node.object.name);
+
+const UPDATE_METHODS = new Set(['findByIdAndUpdate', 'findOneAndUpdate', 'updateOne', 'updateMany', 'update', 'replaceOne', 'findOneAndReplace']);
+
+const isModelName = (node) => node?.type === 'Identifier' && /^[A-Z]/.test(node.name);
+
+const noRequestBodyAsUpdate = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/auth-accounts)', 'Never write the request body to the database as it came.'),
+    messages: {
+      body: 'This writes every field the caller sent: a church admin set resetPasswordToken on the super admin through PUT /api/users/:userId and signed in as them. Copy the fields this route may change from req.body by name.',
+    },
+    schema: [],
+  },
+  create(context) {
+    // req.body, a name bound to it, or a copy of it ({ ...req.body }, Object.assign({}, req.body)).
+    const carriesBody = (node, seen = new Set()) => {
+      if (!node) return false;
+      if (isRequestBody(node)) return true;
+      if (node.type === 'ObjectExpression') {
+        return node.properties.some((p) => p.type === 'SpreadElement' && carriesBody(p.argument, seen));
+      }
+      if (node.type === 'CallExpression' && calleeName(node) === 'assign' && node.callee.object?.name === 'Object') {
+        return node.arguments.some((arg) => carriesBody(arg, seen));
+      }
+      if (node.type === 'Identifier' && !seen.has(node.name)) {
+        seen.add(node.name);
+        let scope = context.sourceCode.getScope(node);
+        while (scope) {
+          const variable = scope.set.get(node.name);
+          if (variable) {
+            return variable.defs.some((def) => def.node.type === 'VariableDeclarator' && def.node.id.type === 'Identifier' && carriesBody(def.node.init, seen));
+          }
+          scope = scope.upper;
+        }
+      }
+      return false;
+    };
+    const check = (node) => {
+      if (carriesBody(node)) context.report({ node, messageId: 'body' });
+    };
+    return {
+      Property(node) {
+        if (['$set', '$setOnInsert'].includes(keyName(node.key))) check(node.value);
+      },
+      CallExpression(node) {
+        const name = calleeName(node);
+        if (node.callee.type !== 'MemberExpression') return;
+        if (UPDATE_METHODS.has(name) && isModelName(node.callee.object)) check(node.arguments[1]);
+        else if (['create', 'insertMany'].includes(name) && isModelName(node.callee.object)) check(node.arguments[0]);
+        else if (name === 'set' && node.arguments.length === 1) check(node.arguments[0]);
+        else if (name === 'assign' && node.callee.object.name === 'Object' && node.arguments[0]?.type !== 'ObjectExpression') {
+          node.arguments.slice(1).forEach(check);
+        }
+      },
+      NewExpression(node) {
+        if (isModelName(node.callee)) check(node.arguments[0]);
+      },
+    };
+  },
+};
+
+// --- password-policy-on-write ---
+
+const PASSWORD_CHECKS = new Set(['validatePassword', 'comparePassword']);
+
+const passwordPolicyOnWrite = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/auth-accounts)', 'A password taken from the request is checked against the password rules.'),
+    messages: {
+      unchecked: 'This function takes a password from the request and never checks it: POST /api/users created accounts with "123456". Call validatePassword (config/security.js) before storing it, or comparePassword when signing in.',
+    },
+    schema: [],
+  },
+  create(context) {
+    const reads = new Map();
+    const checked = new Set();
+    const enclosing = (node) => context.sourceCode.getAncestors(node).reverse().find(isFunction);
+    const read = (node) => {
+      const fn = enclosing(node);
+      if (!fn) return;
+      if (!reads.has(fn)) reads.set(fn, []);
+      reads.get(fn).push(node);
+    };
+    return {
+      MemberExpression(node) {
+        if (propertyName(node) === 'password' && isRequestBody(node.object)) read(node);
+      },
+      VariableDeclarator(node) {
+        if (!isRequestBody(node.init) || node.id.type !== 'ObjectPattern') return;
+        const password = node.id.properties.find((p) => p.type === 'Property' && keyName(p.key) === 'password');
+        if (password) read(password);
+      },
+      CallExpression(node) {
+        if (!PASSWORD_CHECKS.has(calleeName(node))) return;
+        for (const fn of context.sourceCode.getAncestors(node).filter(isFunction)) checked.add(fn);
+      },
+      'Program:exit'() {
+        for (const [fn, nodes] of reads) {
+          if (!checked.has(fn)) for (const node of nodes) context.report({ node, messageId: 'unchecked' });
+        }
+      },
+    };
+  },
+};
+
 const ROUTE_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all']);
 
 const callsAuthorize = (node) => {
@@ -449,123 +563,11 @@ const authMiddlewareFromAuthJs = {
   },
 };
 
-// --- no-request-body-as-update ---
-
-const isRequestBody = (node) =>
-  node?.type === 'MemberExpression' &&
-  propertyName(node) === 'body' &&
-  node.object.type === 'Identifier' &&
-  /^req(uest)?$/.test(node.object.name);
-
-const UPDATE_METHODS = new Set(['findByIdAndUpdate', 'findOneAndUpdate', 'updateOne', 'updateMany', 'update', 'replaceOne', 'findOneAndReplace']);
-
-const isModelName = (node) => node?.type === 'Identifier' && /^[A-Z]/.test(node.name);
-
-const noRequestBodyAsUpdate = {
-  meta: {
-    type: 'problem',
-    docs: doc('pending (fix/auth-accounts)', 'Never write the request body to the database as it came.'),
-    messages: {
-      body: 'This writes every field the caller sent: a church admin set resetPasswordToken on the super admin through PUT /api/users/:userId and signed in as them. Copy the fields this route may change from req.body by name.',
-    },
-    schema: [],
-  },
-  create(context) {
-    // req.body, a name bound to it, or a copy of it ({ ...req.body }, Object.assign({}, req.body)).
-    const carriesBody = (node, seen = new Set()) => {
-      if (!node) return false;
-      if (isRequestBody(node)) return true;
-      if (node.type === 'ObjectExpression') {
-        return node.properties.some((p) => p.type === 'SpreadElement' && carriesBody(p.argument, seen));
-      }
-      if (node.type === 'CallExpression' && calleeName(node) === 'assign' && node.callee.object?.name === 'Object') {
-        return node.arguments.some((arg) => carriesBody(arg, seen));
-      }
-      if (node.type === 'Identifier' && !seen.has(node.name)) {
-        seen.add(node.name);
-        let scope = context.sourceCode.getScope(node);
-        while (scope) {
-          const variable = scope.set.get(node.name);
-          if (variable) {
-            return variable.defs.some((def) => def.node.type === 'VariableDeclarator' && def.node.id.type === 'Identifier' && carriesBody(def.node.init, seen));
-          }
-          scope = scope.upper;
-        }
-      }
-      return false;
-    };
-    const check = (node) => {
-      if (carriesBody(node)) context.report({ node, messageId: 'body' });
-    };
-    return {
-      Property(node) {
-        if (['$set', '$setOnInsert'].includes(keyName(node.key))) check(node.value);
-      },
-      CallExpression(node) {
-        const name = calleeName(node);
-        if (node.callee.type !== 'MemberExpression') return;
-        if (UPDATE_METHODS.has(name) && isModelName(node.callee.object)) check(node.arguments[1]);
-        else if (['create', 'insertMany'].includes(name) && isModelName(node.callee.object)) check(node.arguments[0]);
-        else if (name === 'set' && node.arguments.length === 1) check(node.arguments[0]);
-        else if (name === 'assign' && node.callee.object.name === 'Object' && node.arguments[0]?.type !== 'ObjectExpression') {
-          node.arguments.slice(1).forEach(check);
-        }
-      },
-      NewExpression(node) {
-        if (isModelName(node.callee)) check(node.arguments[0]);
-      },
-    };
-  },
-};
-
-// --- password-policy-on-write ---
-
-const PASSWORD_CHECKS = new Set(['validatePassword', 'comparePassword']);
-
-const passwordPolicyOnWrite = {
-  meta: {
-    type: 'problem',
-    docs: doc('pending (fix/auth-accounts)', 'A password taken from the request is checked against the password rules.'),
-    messages: {
-      unchecked: 'This function takes a password from the request and never checks it: POST /api/users created accounts with "123456". Call validatePassword (config/security.js) before storing it, or comparePassword when signing in.',
-    },
-    schema: [],
-  },
-  create(context) {
-    const reads = new Map();
-    const checked = new Set();
-    const enclosing = (node) => context.sourceCode.getAncestors(node).reverse().find(isFunction);
-    const read = (node) => {
-      const fn = enclosing(node);
-      if (!fn) return;
-      if (!reads.has(fn)) reads.set(fn, []);
-      reads.get(fn).push(node);
-    };
-    return {
-      MemberExpression(node) {
-        if (propertyName(node) === 'password' && isRequestBody(node.object)) read(node);
-      },
-      VariableDeclarator(node) {
-        if (!isRequestBody(node.init) || node.id.type !== 'ObjectPattern') return;
-        const password = node.id.properties.find((p) => p.type === 'Property' && keyName(p.key) === 'password');
-        if (password) read(password);
-      },
-      CallExpression(node) {
-        if (!PASSWORD_CHECKS.has(calleeName(node))) return;
-        for (const fn of context.sourceCode.getAncestors(node).filter(isFunction)) checked.add(fn);
-      },
-      'Program:exit'() {
-        for (const [fn, nodes] of reads) {
-          if (!checked.has(fn)) for (const node of nodes) context.report({ node, messageId: 'unchecked' });
-        }
-      },
-    };
-  },
-};
-
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
+    'no-request-body-as-update': noRequestBodyAsUpdate,
+    'password-policy-on-write': passwordPolicyOnWrite,
     'no-user-organizations': noUserOrganizations,
     'no-objectid-isvalid': noObjectIdIsValid,
     'authorize-before-user-permissions': authorizeBeforeUserPermissions,
@@ -573,8 +575,6 @@ export const plugin = {
     'mongoose-paths': mongoosePaths,
     'super-admin-via-service': superAdminViaService,
     'auth-middleware-from-auth-js': authMiddlewareFromAuthJs,
-    'no-request-body-as-update': noRequestBodyAsUpdate,
-    'password-policy-on-write': passwordPolicyOnWrite,
   },
 };
 
