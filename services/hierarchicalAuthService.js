@@ -46,12 +46,7 @@ class HierarchicalAuthorizationService {
       return 0;
     }
 
-    // Combine all hierarchical assignments
-    const allAssignments = [
-      ...(user.unionAssignments || []),
-      ...(user.conferenceAssignments || []),
-      ...(user.churchAssignments || []),
-    ];
+    const allAssignments = authorizationService.liveOrgAssignments(user);
 
     if (allAssignments.length === 0) {
       return 999; // No access
@@ -95,12 +90,7 @@ class HierarchicalAuthorizationService {
       return ''; // Empty path means system-level access
     }
 
-    // Combine all hierarchical assignments
-    const allAssignments = [
-      ...(user.unionAssignments || []),
-      ...(user.conferenceAssignments || []),
-      ...(user.churchAssignments || []),
-    ];
+    const allAssignments = authorizationService.liveOrgAssignments(user);
 
     if (allAssignments.length === 0) {
       return null;
@@ -175,11 +165,7 @@ class HierarchicalAuthorizationService {
   async getUserHighestAssignment(user) {
     if (!user) return null;
 
-    const allAssignments = [
-      ...(user.unionAssignments || []),
-      ...(user.conferenceAssignments || []),
-      ...(user.churchAssignments || []),
-    ];
+    const allAssignments = authorizationService.liveOrgAssignments(user);
 
     if (allAssignments.length === 0) return null;
 
@@ -629,8 +615,10 @@ class HierarchicalAuthorizationService {
       if (!user) return null;
 
       // Check church assignments first
-      if (user.churchAssignments && user.churchAssignments.length > 0) {
-        const churchAssignment = user.churchAssignments[0];
+      const churchAssignment = (user.churchAssignments || []).find(
+        (assignment) => authorizationService.isLiveAssignment(assignment)
+      );
+      if (churchAssignment) {
         const churchId = churchAssignment.church;
 
         // Same defect as getUserHierarchyPath: an ObjectId is not a string, so
@@ -767,11 +755,7 @@ class HierarchicalAuthorizationService {
     }
 
     // Get all assignments
-    const allAssignments = [
-      ...(user.unionAssignments || []),
-      ...(user.conferenceAssignments || []),
-      ...(user.churchAssignments || []),
-    ];
+    const allAssignments = authorizationService.liveOrgAssignments(user);
 
     // Get managed levels from roles
     for (const orgAssignment of allAssignments) {

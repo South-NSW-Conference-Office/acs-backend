@@ -25,16 +25,40 @@ class AuthorizationService {
       return true;
     }
 
-    // Check all hierarchical assignments for super_admin role
-    const allAssignments = [
+    return this.liveOrgAssignments(user).some((assignment) =>
+      this.isSuperAdminRole(assignment.role)
+    );
+  }
+
+  /**
+   * Whether an assignment still grants anything: one past its expiresAt does not.
+   * @param {Object} assignment - A union, conference or church assignment
+   * @param {Date} [now]
+   * @returns {Boolean}
+   */
+  isLiveAssignment(assignment, now = new Date()) {
+    return (
+      Boolean(assignment) &&
+      (!assignment.expiresAt || new Date(assignment.expiresAt) > now)
+    );
+  }
+
+  /**
+   * The union, conference and church assignments that still grant something.
+   * Everything that resolves a user's role or place in the hierarchy reads them
+   * through here, so an expired grant counts nowhere (lint:
+   * acs/org-assignments-via-service).
+   * @param {Object} user - User object
+   * @returns {Array} - Live assignments, union first, then conference, then church
+   */
+  liveOrgAssignments(user) {
+    if (!user) return [];
+    const now = new Date();
+    return [
       ...(user.unionAssignments || []),
       ...(user.conferenceAssignments || []),
       ...(user.churchAssignments || []),
-    ];
-
-    return allAssignments.some((assignment) =>
-      this.isSuperAdminRole(assignment.role)
-    );
+    ].filter((assignment) => this.isLiveAssignment(assignment, now));
   }
 
   /**
@@ -73,15 +97,8 @@ class AuthorizationService {
       return true;
     }
 
-    // Check all hierarchical assignments for permission
-    const allAssignments = [
-      ...(user.unionAssignments || []),
-      ...(user.conferenceAssignments || []),
-      ...(user.churchAssignments || []),
-    ];
-
     // Check if user has the specific permission
-    return allAssignments.some(
+    return this.liveOrgAssignments(user).some(
       (assignment) =>
         assignment.role &&
         assignment.role.permissions &&
@@ -106,16 +123,19 @@ class AuthorizationService {
     // Get union IDs from user assignments
     const unionIds = new Set();
 
+    const live = (assignments) =>
+      (assignments || []).filter((assignment) => this.isLiveAssignment(assignment));
+
     // Direct union assignments
     if (user.unionAssignments) {
-      for (const assignment of user.unionAssignments) {
+      for (const assignment of live(user.unionAssignments)) {
         unionIds.add(assignment.union.toString());
       }
     }
 
     // Conference assignments - get their unions
     if (user.conferenceAssignments) {
-      for (const assignment of user.conferenceAssignments) {
+      for (const assignment of live(user.conferenceAssignments)) {
         try {
           const conference = await Conference.findById(assignment.conference);
           if (conference) {
@@ -129,7 +149,7 @@ class AuthorizationService {
 
     // Church assignments - get their unions
     if (user.churchAssignments) {
-      for (const assignment of user.churchAssignments) {
+      for (const assignment of live(user.churchAssignments)) {
         try {
           const church = await Church.findById(assignment.church);
           if (church) {
@@ -213,10 +233,12 @@ class AuthorizationService {
     }
 
     const churchIds = new Set();
+    const live = (assignments) =>
+      (assignments || []).filter((assignment) => this.isLiveAssignment(assignment));
 
     // Union assignments - get all churches in union
     if (user.unionAssignments) {
-      for (const assignment of user.unionAssignments) {
+      for (const assignment of live(user.unionAssignments)) {
         try {
           const conferences = await Conference.find({
             unionId: assignment.union,
@@ -237,7 +259,7 @@ class AuthorizationService {
 
     // Conference assignments - get all churches in conference
     if (user.conferenceAssignments) {
-      for (const assignment of user.conferenceAssignments) {
+      for (const assignment of live(user.conferenceAssignments)) {
         try {
           const churches = await Church.find({
             conferenceId: assignment.conference,
@@ -252,7 +274,7 @@ class AuthorizationService {
 
     // Direct church assignments
     if (user.churchAssignments) {
-      for (const assignment of user.churchAssignments) {
+      for (const assignment of live(user.churchAssignments)) {
         churchIds.add(assignment.church.toString());
       }
     }

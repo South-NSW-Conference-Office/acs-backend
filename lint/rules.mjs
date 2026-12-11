@@ -449,6 +449,38 @@ const authMiddlewareFromAuthJs = {
   },
 };
 
+// Each resolver (super admin, highest level, hierarchy path, highest assignment,
+// managed levels, org-level permissions) built its own list of a user's union,
+// conference and church assignments, and none of them skipped one past its
+// expiresAt. A conference_admin grant that expired a month ago still created
+// churches. authorizationService.liveOrgAssignments(user) is the one list.
+const ORG_ASSIGNMENT_ARRAYS = new Set(['unionAssignments', 'conferenceAssignments', 'churchAssignments']);
+const assignmentArray = (node) => {
+  let n = unwrap(node);
+  if (n?.type === 'LogicalExpression') n = unwrap(n.left);
+  return n?.type === 'MemberExpression' && ORG_ASSIGNMENT_ARRAYS.has(memberName(n));
+};
+
+const orgAssignmentsViaService = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/auth-hierarchy-scope)', 'Read org-level assignments through authorizationService.liveOrgAssignments(user).'),
+    messages: {
+      handBuilt:
+        'A hand-built list of union/conference/church assignments keeps expired grants. Use authorizationService.liveOrgAssignments(user).',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      ArrayExpression(node) {
+        const spread = node.elements.filter((el) => el?.type === 'SpreadElement' && assignmentArray(el.argument));
+        if (spread.length >= 2) context.report({ node, messageId: 'handBuilt' });
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -459,6 +491,7 @@ export const plugin = {
     'mongoose-paths': mongoosePaths,
     'super-admin-via-service': superAdminViaService,
     'auth-middleware-from-auth-js': authMiddlewareFromAuthJs,
+    'org-assignments-via-service': orgAssignmentsViaService,
   },
 };
 

@@ -30,8 +30,13 @@ export default [
     },
   },
   { files: ['lint/checks.mjs', 'scripts/release-to-main.mjs'], rules: { 'no-console': 'off' } },
-  // The one place that reads the super-admin flag and role.
-  { files: ['services/authorizationService.js'], rules: { 'acs/super-admin-via-service': 'off' } },
+  // The one place that reads the super-admin flag and role, and the one list of live org assignments.
+  {
+    files: ['services/authorizationService.js'],
+    rules: { 'acs/super-admin-via-service': 'off', 'acs/org-assignments-via-service': 'off' },
+  },
+  // Routes list a user's assignments to show them, expired ones included. Nothing there decides access.
+  { files: ['routes/**'], rules: { 'acs/org-assignments-via-service': 'off' } },
   // The one home of sign-in and the super-admin gate.
   { files: ['middleware/auth.js', 'services/authorizationService.js'], rules: { 'acs/auth-middleware-from-auth-js': 'off' } },
   // Tests build fixtures and stub the sign-in middleware in jest.mock factories.

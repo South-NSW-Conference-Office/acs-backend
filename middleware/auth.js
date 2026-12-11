@@ -96,11 +96,7 @@ const authenticateToken = async (req, res, next) => {
 // hierarchicalAuthService. Returns { role: null, permissions: [] } when the
 // user has no org-level assignments or the referenced roles can't be resolved.
 const resolveOrgLevelPermissions = async (user) => {
-  const allAssignments = [
-    ...(user.unionAssignments || []),
-    ...(user.conferenceAssignments || []),
-    ...(user.churchAssignments || []),
-  ];
+  const allAssignments = authorizationService.liveOrgAssignments(user);
 
   if (allAssignments.length === 0) {
     return { role: null, permissions: [] };

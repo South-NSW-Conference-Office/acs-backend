@@ -210,3 +210,19 @@ run(
     ["router.get('/x', require('../middleware/hierarchicalAuth').authenticateToken);", 1],
   ]
 );
+
+run(
+  'org-assignments-via-service',
+  [
+    'const live = authorizationService.liveOrgAssignments(user);',
+    // One array on its own, or other spreads.
+    'for (const a of user.churchAssignments || []) {} const all = [...teams, ...services];',
+    'const merged = [...(user.unionAssignments || []), ...extra];',
+  ],
+  [
+    // services/hierarchicalAuthService.js and middleware/auth.js before the fix
+    ['const all = [...(user.unionAssignments || []), ...(user.conferenceAssignments || []), ...(user.churchAssignments || [])];', 1],
+    ['const all = [...user.conferenceAssignments, ...user.churchAssignments];', 1],
+    ['const all = [...(user?.unionAssignments ?? []), ...(user?.churchAssignments ?? [])];', 1],
+  ]
+);
