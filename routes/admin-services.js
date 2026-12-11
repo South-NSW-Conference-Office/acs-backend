@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 const Service = require('../models/Service');
 const ServiceEvent = require('../models/ServiceEvent');
 const VolunteerRole = require('../models/VolunteerRole');
@@ -19,7 +19,7 @@ const {
 function validateObjectId(paramName) {
   return (req, res, next) => {
     const value = req.params[paramName];
-    if (value && !mongoose.Types.ObjectId.isValid(value)) {
+    if (value && !isObjectIdHex(value)) {
       return res.status(400).json({
         success: false,
         message: `Invalid ${paramName} format`,

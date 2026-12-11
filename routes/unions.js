@@ -1,5 +1,5 @@
 const express = require('express');
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 const { body, validationResult, query } = require('express-validator');
 const Union = require('../models/Union');
 const MediaFile = require('../models/MediaFile');
@@ -29,7 +29,7 @@ router.use(authenticateToken);
  * Returns a 400 response if invalid, or calls next() if valid.
  */
 function validateObjectId(req, res, next) {
-  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+  if (!isObjectIdHex(req.params.id)) {
     return res.status(400).json({
       success: false,
       message: 'Invalid union ID format',

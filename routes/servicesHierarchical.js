@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 const Service = require('../models/Service');
 // const Team = require('../models/Team');
 const {
@@ -18,7 +18,7 @@ const { upload, requireFile } = require('../middleware/uploadMiddleware');
 function validateObjectId(paramName) {
   return (req, res, next) => {
     const value = req.params[paramName];
-    if (value && !mongoose.Types.ObjectId.isValid(value)) {
+    if (value && !isObjectIdHex(value)) {
       return res.status(400).json({
         success: false,
         message: `Invalid ${paramName} format`,
@@ -38,7 +38,7 @@ function toDotNotation(obj, prefix = '') {
       typeof value === 'object' &&
       !Array.isArray(value) &&
       !(value instanceof Date) &&
-      !mongoose.Types.ObjectId.isValid(value)
+      !isObjectIdHex(value)
     ) {
       Object.assign(result, toDotNotation(value, fullKey));
     } else {

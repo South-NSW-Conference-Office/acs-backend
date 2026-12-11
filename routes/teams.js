@@ -7,12 +7,13 @@ const {
   // authorizeTeamAccess,
   // requireSuperAdmin
 } = require('../middleware/hierarchicalAuth');
+const { isObjectIdHex } = require('../utils/objectId');
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {
   return (req, res, next) => {
     const value = req.params[paramName];
-    if (value && !mongoose.Types.ObjectId.isValid(value)) {
+    if (value && !isObjectIdHex(value)) {
       return res.status(400).json({
         success: false,
         message: `Invalid ${paramName} format`,
