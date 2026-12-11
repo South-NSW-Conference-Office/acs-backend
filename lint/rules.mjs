@@ -685,6 +685,39 @@ const noContextHeader = {
   },
 };
 
+// A record lets go of an image with storageService.releaseImage(key, recordId),
+// which deletes only what that record uploaded and the media library does not
+// hold. Removing a gallery entry called deleteImage on whatever key the entry
+// named, once another union's photo planted through the request body, and
+// removing a team banner called deleteImage(key, true), which deleted the bytes
+// and the MediaFile row of another union's library file. Only the media
+// library's own routes delete a library file outright.
+const OUTRIGHT_DELETES = new Set(['deleteImage', 'deleteImages', 'deleteFile']);
+
+const releaseOwnedImages = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-services-media)', 'A record releases an image with releaseImage(key, recordId), never deletes it outright.'),
+    messages: {
+      outright:
+        "{{name}} deletes any key it is given: another union's photo, or a media library file and its row. A record lets go of an image with storageService.releaseImage(key, record._id).",
+      owner:
+        'releaseImage needs the id of the record that held the key, so it deletes only what that record uploaded: releaseImage(key, record._id).',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (node.callee.type !== 'MemberExpression') return;
+        const name = calleeName(node);
+        if (OUTRIGHT_DELETES.has(name)) context.report({ node, messageId: 'outright', data: { name } });
+        else if (name === 'releaseImage' && node.arguments.length < 2) context.report({ node, messageId: 'owner' });
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -700,6 +733,7 @@ export const plugin = {
     'org-assignments-via-service': orgAssignmentsViaService,
     'hierarchical-auth-reads-param': hierarchicalAuthReadsParam,
     'no-context-header': noContextHeader,
+    'release-owned-images': releaseOwnedImages,
   },
 };
 

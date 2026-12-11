@@ -390,11 +390,21 @@ class StorageService {
    * and its own delete route, not to whichever record happens to drop it first.
    * Only a key nothing in the library claims is safe to remove here.
    *
+   * And only a key this record uploaded: uploadImage files it under the record's
+   * id (`church/<id>/banner/...`, `services/<id>/gallery/...`). A key that came
+   * from a request body once named another union's photo, and removing it from
+   * a gallery deleted that photo from the bucket.
+   *
    * @param {string} key - S3 object key the record is releasing
+   * @param {string|ObjectId} ownerId - id of the record that held the key
    * @returns {Promise<{deleted: boolean, reason?: string}>}
    */
-  async releaseImage(key) {
+  async releaseImage(key, ownerId) {
     if (!key) return { deleted: false, reason: 'no key' };
+
+    if (!ownerId || !key.split('/').includes(String(ownerId))) {
+      return { deleted: false, reason: 'not uploaded for this record' };
+    }
 
     if (MediaFile && (await MediaFile.exists({ key }))) {
       return { deleted: false, reason: 'owned by the media library' };

@@ -597,7 +597,7 @@ router.delete(
       // Delete banner image from storage if it exists
       if (union.primaryImage?.key) {
         try {
-          await storageService.releaseImage(union.primaryImage.key);
+          await storageService.releaseImage(union.primaryImage.key, union._id);
         } catch (err) {
           console.error(`Failed to delete banner image for union ${id}:`, err);
         }
@@ -743,7 +743,7 @@ router.put(
 
       // Delete old banner if exists
       if (union.primaryImage?.key) {
-        await storageService.releaseImage(union.primaryImage.key);
+        await storageService.releaseImage(union.primaryImage.key, union._id);
       }
 
       // Upload new banner with tracking

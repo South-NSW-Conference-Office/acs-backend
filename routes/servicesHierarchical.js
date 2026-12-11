@@ -610,13 +610,11 @@ router.delete(
         });
       }
 
+      // Deletes only what this service uploaded: an entry's key once came from
+      // a request body and named another union's photo.
       const image = service.gallery[imageIndex];
-      if (image.key) {
-        await storageService.deleteImage(image.key);
-      }
-      if (image.thumbnailKey) {
-        await storageService.deleteImage(image.thumbnailKey);
-      }
+      await storageService.releaseImage(image.key, service._id);
+      await storageService.releaseImage(image.thumbnailKey, service._id);
 
       service.gallery.splice(imageIndex, 1);
       service.updatedBy = req.user._id;

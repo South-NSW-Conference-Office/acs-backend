@@ -677,7 +677,7 @@ router.delete(
       await Church.deleteMany({ hierarchyPath: hierarchyRegex });
 
       if (conference.primaryImage?.key) {
-        try { await storageService.releaseImage(conference.primaryImage.key); }
+        try { await storageService.releaseImage(conference.primaryImage.key, conference._id); }
         catch (err) { console.error(`Failed to delete banner for conference ${id}:`, err); }
       }
 

@@ -395,6 +395,10 @@ router.post(
       };
 
       const serviceData = cleanData(req.body);
+      // Images arrive through the banner and gallery routes, never the body: a
+      // storage key from the body pointed a service at another branch's photo.
+      delete serviceData.primaryImage;
+      delete serviceData.gallery;
 
       const service = new Service(serviceData);
       await service.save();
@@ -512,7 +516,10 @@ router.put(
         return res.status(404).json({ error: 'Service not found' });
       }
 
-      // Update service — whitelist allowed fields
+      // Update service — whitelist allowed fields. No primaryImage or gallery:
+      // they carry storage keys, which only the banner and gallery routes set.
+      // Taken from the body, a key named another union's photo, and removing
+      // the entry deleted it from the bucket.
       const allowedFields = [
         'name',
         'type',
@@ -526,8 +533,6 @@ router.put(
         'scheduling',
         'status',
         'settings',
-        'primaryImage',
-        'gallery',
       ];
       for (const field of allowedFields) {
         if (req.body[field] !== undefined) {
@@ -647,7 +652,10 @@ router.put(
         // Delete old primary image if exists
         if (service.primaryImage?.key) {
           const storageService = require('../services/storageService');
-          await storageService.releaseImage(service.primaryImage.key);
+          await storageService.releaseImage(
+            service.primaryImage.key,
+            service._id
+          );
         }
 
         // Update service with selected media file

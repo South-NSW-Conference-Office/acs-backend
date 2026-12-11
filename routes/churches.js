@@ -592,6 +592,9 @@ router.post(
         hierarchyLevel: 2,
         createdBy: req.user.id,
       };
+      // The banner routes set the image; a storage key from the body could name
+      // another branch's file.
+      delete churchData.primaryImage;
 
       const church = await Church.create(churchData);
 
@@ -923,7 +926,7 @@ router.put(
 
       // Delete old banner if exists
       if (church.primaryImage?.key) {
-        await storageService.releaseImage(church.primaryImage.key);
+        await storageService.releaseImage(church.primaryImage.key, church._id);
       }
 
       // Upload new banner with tracking

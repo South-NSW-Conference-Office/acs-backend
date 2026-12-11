@@ -308,3 +308,23 @@ run(
     ["const conferenceId = req.get('X-Conference-Id'); const teamId = req.header('x-team-id');", 2],
   ]
 );
+
+run(
+  'release-owned-images',
+  [
+    // routes/servicesHierarchical.js and services/teamImageService.js after the fix
+    'storageService.releaseImage(image.key, service._id); storageService.releaseImage(image.thumbnailKey, service._id);',
+    'this.storageService.releaseImage(team.banner.key, team._id);',
+    'MediaFile.deleteOne({ key }); Service.findByIdAndDelete(id);',
+  ],
+  [
+    // routes/servicesHierarchical.js: removing a gallery entry deleted whatever key it named
+    ['if (image.key) { storageService.deleteImage(image.key); } if (image.thumbnailKey) { storageService.deleteImage(image.thumbnailKey); }', 2],
+    // services/teamImageService.js: removing a team banner deleted the library file and its row
+    ['this.storageService.deleteImage(team.banner.key, true);', 1],
+    // routes/admin-services.js: the banner swap released a key the body had planted
+    ['storageService.releaseImage(service.primaryImage.key);', 1],
+    // routes/profile.js
+    ['storageService.deleteFile(user.avatar.key); storageService.deleteImages(keys);', 2],
+  ]
+);
