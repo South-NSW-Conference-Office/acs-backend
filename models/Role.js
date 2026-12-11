@@ -391,10 +391,12 @@ roleSchema.methods.canAccessEntity = function (
   return targetHierarchyPath.startsWith(userHierarchyPath);
 };
 
-// Method to check if role has reached user quota
+// Method to check if role has reached user quota. `exceptUserId` is the user
+// about to get the role: if they already count here, they do not count twice.
 roleSchema.methods.checkQuota = async function (
   entityId = null,
-  entityType = 'church'
+  entityType = 'church',
+  exceptUserId = null
 ) {
   if (!this.quotaLimits || !this.quotaLimits.maxUsers) {
     return { allowed: true, current: 0, max: null };
@@ -532,6 +534,8 @@ roleSchema.methods.checkQuota = async function (
       };
       break;
   }
+
+  if (exceptUserId) query = { $and: [query, { _id: { $ne: exceptUserId } }] };
 
   const currentCount = await User.countDocuments(query);
   const allowed = currentCount < this.quotaLimits.maxUsers;
