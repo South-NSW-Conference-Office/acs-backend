@@ -3,7 +3,6 @@ const Service = require('../models/Service');
 const Team = require('../models/Team');
 // const ServiceEvent = require('../models/ServiceEvent');
 // const VolunteerRole = require('../models/VolunteerRole');
-const Story = require('../models/Story');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const authorizationService = require('../services/authorizationService');
 
@@ -249,59 +248,6 @@ function requireServicePermission(permission) {
 }
 
 /**
- * Middleware to check story permissions
- */
-function requireStoryPermission(permission) {
-  return async (req, res, next) => {
-    try {
-      const { user } = req;
-      const { teamId } = req.body;
-      const { storyId } = req.params;
-
-      if (!user) {
-        return res.status(401).json({ error: 'Authentication required' });
-      }
-
-      let teamIdToCheck = teamId;
-
-      if (storyId && !teamIdToCheck) {
-        const story = await Story.findById(storyId).select('teamId');
-        if (!story) {
-          return res.status(404).json({ error: 'Story not found' });
-        }
-        teamIdToCheck = story.teamId;
-      }
-
-      if (!teamIdToCheck) {
-        return res.status(400).json({ error: 'Team ID required' });
-      }
-
-      // Use 'stories' permission namespace
-      const storyPermission = permission.replace('services', 'stories');
-      const hasPermission = await canManageService(
-        user,
-        teamIdToCheck,
-        storyPermission
-      );
-
-      if (!hasPermission) {
-        return res.status(403).json({
-          error: 'Insufficient permissions',
-          required: storyPermission,
-          teamId: teamIdToCheck,
-        });
-      }
-
-      req.authorizedTeamId = teamIdToCheck;
-      next();
-    } catch (error) {
-      // Permission check error
-      res.status(500).json({ error: 'Permission check failed' });
-    }
-  };
-}
-
-/**
  * Get all services user can manage
  */
 async function getManageableServices(user) {
@@ -323,5 +269,4 @@ module.exports = {
   getManageableTeams,
   getManageableServices,
   requireServicePermission,
-  requireStoryPermission,
 };
