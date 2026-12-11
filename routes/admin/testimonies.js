@@ -50,9 +50,9 @@ router.get('/', authorize('testimonies.manage'), async (req, res) => {
 
     const [testimonies, total] = await Promise.all([
       Testimony.find(query)
-        .populate('createdBy', 'firstName lastName email')
-        .populate('updatedBy', 'firstName lastName email')
-        .populate('approvedBy', 'firstName lastName email')
+        .populate('createdBy', 'name email')
+        .populate('updatedBy', 'name email')
+        .populate('approvedBy', 'name email')
         .sort(sort)
         .skip(skip)
         .limit(parseInt(limit)),
@@ -121,9 +121,9 @@ router.get('/stats', authorize('testimonies.manage'), async (req, res) => {
 router.get('/:id', authorize('testimonies.manage'), async (req, res) => {
   try {
     const testimony = await Testimony.findById(req.params.id)
-      .populate('createdBy', 'firstName lastName email')
-      .populate('updatedBy', 'firstName lastName email')
-      .populate('approvedBy', 'firstName lastName email');
+      .populate('createdBy', 'name email')
+      .populate('updatedBy', 'name email')
+      .populate('approvedBy', 'name email');
 
     if (!testimony) {
       return res.status(404).json({
@@ -176,7 +176,7 @@ router.post('/', authorize('testimonies.manage'), async (req, res) => {
     });
 
     await testimony.save();
-    await testimony.populate('createdBy', 'firstName lastName email');
+    await testimony.populate('createdBy', 'name email');
 
     res.status(201).json({
       success: true,
@@ -231,8 +231,8 @@ router.put('/:id', authorize('testimonies.manage'), async (req, res) => {
     testimony.updatedBy = req.user._id;
     await testimony.save();
 
-    await testimony.populate('createdBy', 'firstName lastName email');
-    await testimony.populate('updatedBy', 'firstName lastName email');
+    await testimony.populate('createdBy', 'name email');
+    await testimony.populate('updatedBy', 'name email');
 
     res.json({
       success: true,
@@ -284,8 +284,8 @@ router.post(
       testimony.updatedBy = req.user._id;
       await testimony.save();
 
-      await testimony.populate('createdBy', 'firstName lastName email');
-      await testimony.populate('updatedBy', 'firstName lastName email');
+      await testimony.populate('createdBy', 'name email');
+      await testimony.populate('updatedBy', 'name email');
 
       res.json({
         success: true,
@@ -333,8 +333,8 @@ router.post(
       testimony.rejectionReason = undefined;
       await testimony.save();
 
-      await testimony.populate('createdBy', 'firstName lastName email');
-      await testimony.populate('approvedBy', 'firstName lastName email');
+      await testimony.populate('createdBy', 'name email');
+      await testimony.populate('approvedBy', 'name email');
 
       res.json({
         success: true,
@@ -383,8 +383,8 @@ router.post(
       testimony.updatedBy = req.user._id;
       await testimony.save();
 
-      await testimony.populate('createdBy', 'firstName lastName email');
-      await testimony.populate('updatedBy', 'firstName lastName email');
+      await testimony.populate('createdBy', 'name email');
+      await testimony.populate('updatedBy', 'name email');
 
       res.json({
         success: true,
@@ -436,9 +436,9 @@ router.put(
       testimony.updatedBy = req.user._id;
       await testimony.save();
 
-      await testimony.populate('createdBy', 'firstName lastName email');
-      await testimony.populate('updatedBy', 'firstName lastName email');
-      await testimony.populate('approvedBy', 'firstName lastName email');
+      await testimony.populate('createdBy', 'name email');
+      await testimony.populate('updatedBy', 'name email');
+      await testimony.populate('approvedBy', 'name email');
 
       res.json({
         success: true,

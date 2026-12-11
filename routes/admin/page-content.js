@@ -44,9 +44,9 @@ router.get('/', authorize('page_content.manage'), async (req, res) => {
 
     const [pages, total] = await Promise.all([
       PageContent.find(query)
-        .populate('createdBy', 'firstName lastName email')
-        .populate('updatedBy', 'firstName lastName email')
-        .populate('publishedBy', 'firstName lastName email')
+        .populate('createdBy', 'name email')
+        .populate('updatedBy', 'name email')
+        .populate('publishedBy', 'name email')
         .sort(sort)
         .skip(skip)
         .limit(parseInt(limit)),
@@ -79,9 +79,9 @@ router.get('/', authorize('page_content.manage'), async (req, res) => {
 router.get('/:pageId', authorize('page_content.manage'), async (req, res) => {
   try {
     const page = await PageContent.findOne({ pageId: req.params.pageId })
-      .populate('createdBy', 'firstName lastName email')
-      .populate('updatedBy', 'firstName lastName email')
-      .populate('publishedBy', 'firstName lastName email');
+      .populate('createdBy', 'name email')
+      .populate('updatedBy', 'name email')
+      .populate('publishedBy', 'name email');
 
     if (!page) {
       return res.status(404).json({
@@ -132,7 +132,7 @@ router.post('/', authorize('page_content.manage'), async (req, res) => {
     });
 
     await page.save();
-    await page.populate('createdBy', 'firstName lastName email');
+    await page.populate('createdBy', 'name email');
 
     res.status(201).json({
       success: true,
@@ -186,8 +186,8 @@ router.put('/:pageId', authorize('page_content.manage'), async (req, res) => {
     page.updatedBy = req.user._id;
     await page.save();
 
-    await page.populate('createdBy', 'firstName lastName email');
-    await page.populate('updatedBy', 'firstName lastName email');
+    await page.populate('createdBy', 'name email');
+    await page.populate('updatedBy', 'name email');
 
     res.json({
       success: true,
@@ -243,9 +243,9 @@ router.post(
       page.updatedBy = req.user._id;
 
       await page.save();
-      await page.populate('createdBy', 'firstName lastName email');
-      await page.populate('updatedBy', 'firstName lastName email');
-      await page.populate('publishedBy', 'firstName lastName email');
+      await page.populate('createdBy', 'name email');
+      await page.populate('updatedBy', 'name email');
+      await page.populate('publishedBy', 'name email');
 
       res.json({
         success: true,
@@ -284,8 +284,8 @@ router.post(
       page.updatedBy = req.user._id;
 
       await page.save();
-      await page.populate('createdBy', 'firstName lastName email');
-      await page.populate('updatedBy', 'firstName lastName email');
+      await page.populate('createdBy', 'name email');
+      await page.populate('updatedBy', 'name email');
 
       res.json({
         success: true,
@@ -386,8 +386,8 @@ router.post(
       page.updatedBy = req.user._id;
 
       await page.save();
-      await page.populate('createdBy', 'firstName lastName email');
-      await page.populate('updatedBy', 'firstName lastName email');
+      await page.populate('createdBy', 'name email');
+      await page.populate('updatedBy', 'name email');
 
       res.json({
         success: true,

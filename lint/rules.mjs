@@ -209,11 +209,12 @@ const refOf = (schema, name) => {
 };
 
 const QUERY_METHODS = new Set(['find', 'findOne', 'findById', 'findOneAndUpdate', 'findByIdAndUpdate', 'findOneAndDelete', 'findByIdAndDelete', 'where']);
+const DOCUMENT_METHODS = new Set(['findOne', 'findById', 'findOneAndUpdate', 'findByIdAndUpdate']);
 
 const mongoosePaths = {
   meta: {
     type: 'problem',
-    docs: doc('6b9dd0f, 77cfda5', 'select() and populate() name paths that are in the model schema.'),
+    docs: doc('6b9dd0f, 77cfda5, 7663391', 'select() and populate() name paths that are in the model schema.'),
     messages: {
       missing: "{{model}} has no path '{{name}}', so {{method}}() gets nothing for it (populating a missing path throws). Use a path from models/{{model}}.js.",
     },
@@ -227,12 +228,43 @@ const mongoosePaths = {
         if (!hasPath(models[model].schema, name)) context.report({ node, messageId: 'missing', data: { model, name, method } });
       }
     };
-    const queryModel = (call) => {
-      for (let node = call.callee.object; node?.type === 'CallExpression' && node.callee.type === 'MemberExpression'; node = node.callee.object) {
+    // The model at the root of a call chain such as Model.find(...).populate(...).
+    const chainModel = (start, methods) => {
+      for (let node = start; node?.type === 'CallExpression' && node.callee.type === 'MemberExpression'; node = node.callee.object) {
         const root = node.callee.object;
-        if (root.type === 'Identifier' && QUERY_METHODS.has(propertyName(node.callee))) return modelVariables.get(root.name);
+        if (root.type === 'Identifier' && methods.has(propertyName(node.callee))) return modelVariables.get(root.name);
       }
       return undefined;
+    };
+    const queryModel = (call) => chainModel(call.callee.object, QUERY_METHODS);
+    // The model of a loaded document, for doc.populate(...): a variable declared
+    // once as `new Model(...)` or `await Model.findById(...)` (or another
+    // single-document query) and never reassigned.
+    const documentModel = (identifier) => {
+      let variable;
+      for (let scope = context.sourceCode.getScope(identifier); scope && !variable; scope = scope.upper) variable = scope.set.get(identifier.name);
+      if (variable?.defs.length !== 1 || variable.defs[0].type !== 'Variable') return undefined;
+      if (variable.references.some((reference) => reference.isWrite() && !reference.init)) return undefined;
+      let init = variable.defs[0].node.init;
+      if (init?.type === 'AwaitExpression') init = init.argument;
+      if (init?.type === 'NewExpression' && init.callee.type === 'Identifier') return modelVariables.get(init.callee.name);
+      return chainModel(init, DOCUMENT_METHODS);
+    };
+    // A populate argument: 'a b', { path, select, populate }, or an array of them.
+    // A nested populate is checked against the model the outer path refers to.
+    const checkPopulate = (node, model, spec, select) => {
+      if (spec?.type === 'ArrayExpression') return spec.elements.forEach((element) => checkPopulate(node, model, element));
+      const option = (key) =>
+        spec?.type === 'ObjectExpression' ? spec.properties.find((p) => p.type === 'Property' && (p.key.name ?? p.key.value) === key)?.value : undefined;
+      const target = stringValue(spec?.type === 'ObjectExpression' ? option('path') : spec);
+      const fields = stringValue(spec?.type === 'ObjectExpression' ? option('select') : select);
+      check(node, model, 'populate', target);
+      for (const name of (target ?? '').split(/\s+/).filter(Boolean)) {
+        const ref = hasPath(models[model].schema, name) ? refOf(models[model].schema, name) : null;
+        if (!ref || !models[ref]) continue;
+        check(node, ref, 'populate', fields);
+        if (option('populate')) checkPopulate(node, ref, option('populate'));
+      }
     };
     return {
       VariableDeclarator(node) {
@@ -243,18 +275,13 @@ const mongoosePaths = {
       CallExpression(node) {
         const method = calleeName(node);
         if (node.callee.type !== 'MemberExpression' || (method !== 'select' && method !== 'populate')) return;
-        const model = queryModel(node);
+        const receiver = node.callee.object;
+        const model =
+          queryModel(node) ?? (method === 'populate' && receiver.type === 'Identifier' ? documentModel(receiver) : undefined);
         if (!model) return;
         const [first, second] = node.arguments;
         if (method === 'select') return check(node, model, method, stringValue(first));
-        const option = (key) => first?.properties?.find((p) => p.type === 'Property' && (p.key.name ?? p.key.value) === key)?.value;
-        const target = stringValue(first?.type === 'ObjectExpression' ? option('path') : first);
-        const fields = stringValue(first?.type === 'ObjectExpression' ? option('select') : second);
-        check(node, model, method, target);
-        for (const name of (target ?? '').split(/\s+/).filter(Boolean)) {
-          const ref = hasPath(models[model].schema, name) ? refOf(models[model].schema, name) : null;
-          if (ref && models[ref]) check(node, ref, method, fields);
-        }
+        checkPopulate(node, model, first, second);
       },
     };
   },

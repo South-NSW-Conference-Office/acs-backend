@@ -7,12 +7,13 @@ const {
   // authorizeTeamAccess,
   // requireSuperAdmin
 } = require('../middleware/hierarchicalAuth');
+const { isObjectIdHex } = require('../utils/objectId');
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {
   return (req, res, next) => {
     const value = req.params[paramName];
-    if (value && !mongoose.Types.ObjectId.isValid(value)) {
+    if (value && !isObjectIdHex(value)) {
       return res.status(400).json({
         success: false,
         message: `Invalid ${paramName} format`,
@@ -68,7 +69,7 @@ router.get('/public', async (req, res) => {
       .populate('churchId', 'name')
       .populate('leaderId', 'name')
       .select(
-        'name description category type churchId leaderId location memberCount banner profilePhoto tags createdAt'
+        'name description category churchId leaderId location memberCount banner profilePhoto tags createdAt'
       )
       .sort('-createdAt')
       .limit(50);
@@ -83,8 +84,9 @@ router.get('/public', async (req, res) => {
 router.get('/public/:id', validateObjectId('id'), async (req, res) => {
   try {
     const team = await Team.findById(req.params.id)
-      .populate('churchId', 'name address')
-      .populate('leaderId', 'name email');
+      .populate('churchId', 'name location.address')
+      // Public: the leader's name only, never their personal email.
+      .populate('leaderId', 'name');
 
     if (!team) {
       return res
