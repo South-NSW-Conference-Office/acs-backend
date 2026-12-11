@@ -1,9 +1,4 @@
 {
-  "middleware/errorHandler.js": {
-    "acs/error-handler-has-four-params": {
-      "count": 1
-    }
-  },
   "middleware/quotaCheck.js": {
     "acs/no-user-organizations": {
       "count": 1
@@ -116,11 +111,6 @@
   },
   "services/userService.js": {
     "acs/no-user-organizations": {
-      "count": 1
-    }
-  },
-  "working-server.js": {
-    "acs/error-handler-has-four-params": {
       "count": 1
     }
   }
