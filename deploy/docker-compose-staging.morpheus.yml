@@ -42,3 +42,12 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
+
+# The proxy on snswserver reaches this backend over Tailscale, whose link MTU
+# is 1280. On Docker's default 1500 bridge, replies bigger than one packet
+# stalled and the API answered 504 (2026-12-11, /api/services/public). Keep the
+# container's MTU at the tailnet's so TCP agrees on packet sizes that fit.
+networks:
+  default:
+    driver_opts:
+      com.docker.network.driver.mtu: "1280"
