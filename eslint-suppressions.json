@@ -14,17 +14,28 @@
       "count": 3
     }
   },
+  "middleware/serviceAuth.js": {
+    "acs/mongoose-paths": {
+      "count": 1
+    }
+  },
   "routes/admin-events.js": {
     "acs/no-objectid-isvalid": {
       "count": 1
     }
   },
   "routes/admin-services.js": {
+    "acs/mongoose-paths": {
+      "count": 1
+    },
     "acs/no-objectid-isvalid": {
       "count": 1
     }
   },
   "routes/admin-volunteer-opportunities.js": {
+    "acs/mongoose-paths": {
+      "count": 4
+    },
     "acs/no-objectid-isvalid": {
       "count": 1
     },
@@ -32,9 +43,19 @@
       "count": 3
     }
   },
+  "routes/admin/page-content.js": {
+    "acs/mongoose-paths": {
+      "count": 12
+    }
+  },
   "routes/admin/role-limits.js": {
     "acs/no-user-organizations": {
       "count": 2
+    }
+  },
+  "routes/admin/testimonies.js": {
+    "acs/mongoose-paths": {
+      "count": 12
     }
   },
   "routes/churches.js": {
@@ -47,7 +68,15 @@
       "count": 1
     }
   },
+  "routes/public-fellowship.js": {
+    "acs/mongoose-paths": {
+      "count": 1
+    }
+  },
   "routes/servicesHierarchical.js": {
+    "acs/mongoose-paths": {
+      "count": 2
+    },
     "acs/no-objectid-isvalid": {
       "count": 2
     }
@@ -58,6 +87,9 @@
     }
   },
   "routes/teams.js": {
+    "acs/mongoose-paths": {
+      "count": 2
+    },
     "acs/no-objectid-isvalid": {
       "count": 1
     }
@@ -70,6 +102,11 @@
   "routes/users.js": {
     "acs/no-user-organizations": {
       "count": 3
+    }
+  },
+  "services/serviceTypeService.js": {
+    "acs/mongoose-paths": {
+      "count": 8
     }
   },
   "services/teamService.js": {

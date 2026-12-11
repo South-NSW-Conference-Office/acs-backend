@@ -1,4 +1,8 @@
 // The "acs" ESLint plugin: one rule per bug we shipped and fixed. Register: lint/BUG-RULES.md.
+import { readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const doc = (commits, description) => ({ description, url: `fix: ${commits}` });
 
@@ -176,6 +180,86 @@ const errorHandlerHasFourParams = {
   },
 };
 
+// Loads models/*.js once (schemas only, no database) and returns mongoose's model table.
+let loadedModels;
+const mongooseModels = () => {
+  if (loadedModels) return loadedModels;
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const require = createRequire(path.join(repo, 'package.json'));
+  for (const file of readdirSync(path.join(repo, 'models'))) if (file.endsWith('.js')) require(path.join(repo, 'models', file));
+  loadedModels = require('mongoose').models;
+  return loadedModels;
+};
+
+const hasPath = (schema, name) => {
+  if (['_id', 'id', '__v'].includes(name) || schema.path(name) || schema.virtualpath(name)) return true;
+  if (schema.pathType(name) !== 'adhocOrUndefined') return true;
+  const parts = name.split('.');
+  for (let i = parts.length - 1; i > 0; i--) {
+    const parent = schema.path(parts.slice(0, i).join('.'));
+    if (parent?.schema) return hasPath(parent.schema, parts.slice(i).join('.'));
+    if (parent?.instance === 'Mixed') return true;
+  }
+  return false;
+};
+
+const refOf = (schema, name) => {
+  const schemaType = schema.path(name);
+  return schemaType?.options?.ref ?? schemaType?.caster?.options?.ref ?? null;
+};
+
+const QUERY_METHODS = new Set(['find', 'findOne', 'findById', 'findOneAndUpdate', 'findByIdAndUpdate', 'findOneAndDelete', 'findByIdAndDelete', 'where']);
+
+const mongoosePaths = {
+  meta: {
+    type: 'problem',
+    docs: doc('6b9dd0f, 77cfda5', 'select() and populate() name paths that are in the model schema.'),
+    messages: {
+      missing: "{{model}} has no path '{{name}}', so {{method}}() gets nothing for it (populating a missing path throws). Use a path from models/{{model}}.js.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const models = mongooseModels();
+    const modelVariables = new Map();
+    const check = (node, model, method, text) => {
+      for (const name of (text ?? '').split(/\s+/).filter(Boolean).map((part) => part.replace(/^[-+]/, ''))) {
+        if (!hasPath(models[model].schema, name)) context.report({ node, messageId: 'missing', data: { model, name, method } });
+      }
+    };
+    const queryModel = (call) => {
+      for (let node = call.callee.object; node?.type === 'CallExpression' && node.callee.type === 'MemberExpression'; node = node.callee.object) {
+        const root = node.callee.object;
+        if (root.type === 'Identifier' && QUERY_METHODS.has(propertyName(node.callee))) return modelVariables.get(root.name);
+      }
+      return undefined;
+    };
+    return {
+      VariableDeclarator(node) {
+        const source = node.init?.type === 'CallExpression' && calleeName(node.init) === 'require' ? stringValue(node.init.arguments[0]) : null;
+        const model = source?.match(/(?:^|\/)models\/(\w+)$/)?.[1];
+        if (node.id.type === 'Identifier' && models[model]) modelVariables.set(node.id.name, model);
+      },
+      CallExpression(node) {
+        const method = calleeName(node);
+        if (node.callee.type !== 'MemberExpression' || (method !== 'select' && method !== 'populate')) return;
+        const model = queryModel(node);
+        if (!model) return;
+        const [first, second] = node.arguments;
+        if (method === 'select') return check(node, model, method, stringValue(first));
+        const option = (key) => first?.properties?.find((p) => p.type === 'Property' && (p.key.name ?? p.key.value) === key)?.value;
+        const target = stringValue(first?.type === 'ObjectExpression' ? option('path') : first);
+        const fields = stringValue(first?.type === 'ObjectExpression' ? option('select') : second);
+        check(node, model, method, target);
+        for (const name of (target ?? '').split(/\s+/).filter(Boolean)) {
+          const ref = hasPath(models[model].schema, name) ? refOf(models[model].schema, name) : null;
+          if (ref && models[ref]) check(node, ref, method, fields);
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -183,6 +267,7 @@ export const plugin = {
     'no-objectid-isvalid': noObjectIdIsValid,
     'authorize-before-user-permissions': authorizeBeforeUserPermissions,
     'error-handler-has-four-params': errorHandlerHasFourParams,
+    'mongoose-paths': mongoosePaths,
   },
 };
 

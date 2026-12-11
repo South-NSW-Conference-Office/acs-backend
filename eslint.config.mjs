@@ -29,4 +29,5 @@ export default [
       'no-useless-escape': 'warn',
     },
   },
+  { files: ['lint/checks.mjs'], rules: { 'no-console': 'off' } },
 ];

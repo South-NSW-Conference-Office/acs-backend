@@ -96,3 +96,21 @@ run(
     ['module.exports.onError = (err, req, res) => res.end();', 1],
   ]
 );
+
+const TEAM = "const Team = require('../models/Team');\n";
+run(
+  'mongoose-paths',
+  [
+    // 6b9dd0f routes/teams.js (with the leftover 'type' dropped), 77cfda5
+    TEAM + "Team.find({}).populate('churchId', 'name').select('name description category churchId leaderId location memberCount banner profilePhoto tags createdAt');",
+    TEAM + "Team.findById(id).populate('churchId', 'name').populate('leaderId', 'name email');",
+    TEAM + "Team.findOne(q).select('-hierarchyPath +settings.visibility banner.url');",
+    // Not a query on a known model: nothing to check.
+    "user.populate('anything'); Unknown.find().select('whatever');",
+  ],
+  [
+    [TEAM + "Team.find({}).populate('churchId', 'name').select('name description churchId members services coverImage profileImage createdAt');", 3],
+    [TEAM + "Team.findById(id).populate('churchId', 'name').populate('members.userId', 'name email');", 1],
+    [TEAM + "Team.findById(id).populate({ path: 'leaderId', select: 'firstName lastName' });", 2],
+  ]
+);
