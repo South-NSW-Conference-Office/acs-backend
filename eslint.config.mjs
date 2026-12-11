@@ -39,4 +39,9 @@ export default [
     files: ['__tests__/**'],
     rules: { 'acs/auth-middleware-from-auth-js': 'off', 'acs/super-admin-via-service': 'off' },
   },
+  // The attack scripts print what they see and check role names in API replies.
+  {
+    files: ['security/attacks/**'],
+    rules: { 'no-console': 'off', 'acs/super-admin-via-service': 'off' },
+  },
 ];
