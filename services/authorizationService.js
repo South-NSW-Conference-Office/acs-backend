@@ -29,7 +29,9 @@ class AuthorizationService {
   }
 
   /**
-   * Whether an assignment still grants anything: one past its expiresAt does not.
+   * Whether an assignment still grants anything: one past its expiresAt does not,
+   * nor one whose role was switched off or deleted (DELETE /api/roles/:id only
+   * sets isActive false).
    * @param {Object} assignment - A union, conference or church assignment
    * @param {Date} [now]
    * @returns {Boolean}
@@ -37,7 +39,8 @@ class AuthorizationService {
   isLiveAssignment(assignment, now = new Date()) {
     return (
       Boolean(assignment) &&
-      (!assignment.expiresAt || new Date(assignment.expiresAt) > now)
+      (!assignment.expiresAt || new Date(assignment.expiresAt) > now) &&
+      !isSwitchedOff(assignment.role)
     );
   }
 
@@ -360,13 +363,15 @@ class AuthorizationService {
 
   /**
    * Whether `caller` may give `role` at `entity`: inside their branch and below
-   * their own role. Only a super admin may give super_admin.
+   * their own role. Only a super admin may give super_admin, and nobody gives a
+   * role that was switched off or deleted.
    * @param {Object} caller - The signed-in user, populated as for canActOnUser
    * @param {Object} role - Role document
    * @param {Object} entity - Union, Conference or Church document
    * @returns {Boolean}
    */
   canGrantRole(caller, role, entity) {
+    if (isSwitchedOff(role)) return false;
     if (this.isSuperAdminRole(role)) return this.isSuperAdmin(caller);
     if (this.isSuperAdmin(caller)) return true;
     if (!isRole(role) || !entity?.hierarchyPath) return false;
@@ -438,6 +443,10 @@ const TEAM_ROLE = { hierarchyLevel: 3, canManage: [], permissions: [] };
 const idOf = (value) => String(value?._id ?? value);
 
 const isRole = (role) => typeof role?.hierarchyLevel === 'number';
+
+// A role switched off (PUT /api/roles/:id {isActive:false}) or deleted (DELETE
+// sets isActive false) grants nothing. Only a populated role can tell.
+const isSwitchedOff = (role) => role?.isActive === false;
 
 // Every place a user holds a role: the entity's hierarchyPath and the role.
 function positionsOf(user) {
