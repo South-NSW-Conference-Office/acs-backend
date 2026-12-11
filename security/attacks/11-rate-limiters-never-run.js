@@ -26,10 +26,10 @@ run('11 rate limiters are registered after the routes and never run', async (ctx
 
   const ve = [];
   for (let i = 0; i < 10; i++) {
-    const res = await ctx.agent.post('/api/auth/verify-email-and-set-password').send({ email: 'x@test.invalid', token: `guess-${i}`, password: 'Str0ng!Passw0rd#2026' });
+    const res = await ctx.agent.post('/api/auth/verify-email-and-set-password').send({ email: 'x@test.invalid', token: 'guess-one-link', password: 'Str0ng!Passw0rd#2026' });
     ve.push(res.status);
   }
-  r.step('10 token guesses at verify-email-and-set-password (emailLimiter: max 5 per hour)',
+  r.step('10 retries of one bad link at verify-email-and-set-password (max 5 failures per 15 min)',
     `statuses: ${ve.join(' ')}`, '429 from the 6th on', !ve.includes(429));
 
   const hdr = await ctx.agent.post('/api/auth/signin').send({ email: 'ghost@test.invalid', password: 'whatever1' });

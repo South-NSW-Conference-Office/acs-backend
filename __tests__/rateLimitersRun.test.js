@@ -45,7 +45,7 @@ describe('the rate limiters run before the routes', () => {
     expect(seen[5]).toBe(429);
   });
 
-  it('stops guessing invitation and reset tokens after 5 failures', async () => {
+  it('stops retrying one invitation or reset link after 5 failures', async () => {
     const seen = await statuses(6, () =>
       request(app).post('/api/auth/verify-email-and-set-password').send({})
     );
@@ -55,5 +55,22 @@ describe('the rate limiters run before the routes', () => {
 
     const other = await request(app).post('/api/auth/reset-password').send({});
     expect(other.status).toBe(429);
+  });
+
+  // Behind the proxies everyone may share one address. A key of the address
+  // alone would let five expired links block every invitation in the country.
+  it("one link's failures never block another link from the same address", async () => {
+    await statuses(6, () =>
+      request(app).post('/api/auth/reset-password').send({ token: 'expired-link' })
+    );
+    const blocked = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token: 'expired-link' });
+    const someoneElse = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token: 'a-different-link' });
+
+    expect(blocked.status).toBe(429);
+    expect(someoneElse.status).not.toBe(429);
   });
 });

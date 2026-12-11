@@ -384,12 +384,19 @@ class AuthorizationService {
    */
   async findUserForAuthority(userId) {
     const User = require('../models/User');
-    return User.findById(userId)
-      .populate('unionAssignments.role conferenceAssignments.role churchAssignments.role')
-      .populate({ path: 'unionAssignments.union', select: 'hierarchyPath' })
-      .populate({ path: 'conferenceAssignments.conference', select: 'hierarchyPath' })
-      .populate({ path: 'churchAssignments.church', select: 'hierarchyPath' })
-      .populate({ path: 'teamAssignments.teamId', select: 'hierarchyPath' });
+    try {
+      return await User.findById(userId)
+        .populate('unionAssignments.role conferenceAssignments.role churchAssignments.role')
+        .populate({ path: 'unionAssignments.union', select: 'hierarchyPath' })
+        .populate({ path: 'conferenceAssignments.conference', select: 'hierarchyPath' })
+        .populate({ path: 'churchAssignments.church', select: 'hierarchyPath' })
+        .populate({ path: 'teamAssignments.teamId', select: 'hierarchyPath' });
+    } catch (error) {
+      // A malformed id names nobody: null, so the route refuses it like any
+      // stranger instead of answering 500.
+      if (error.name === 'CastError') return null;
+      throw error;
+    }
   }
 
   /**

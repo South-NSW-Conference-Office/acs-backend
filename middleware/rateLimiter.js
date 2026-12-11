@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const { ipKeyGenerator } = require('express-rate-limit');
 
@@ -14,9 +15,11 @@ const { ipKeyGenerator } = require('express-rate-limit');
 // - The store is in memory, one per process. passOnStoreError lets a request
 //   through if the store ever fails, so a limiter fault never blocks sign-in.
 // - In production the API sits behind two proxies and `trust proxy` is 1, so
-//   req.ip may be the inner proxy's address for everyone. Keys that matter
-//   include the email, and the token limiter counts failures only, so a busy
-//   office or a shared address is not locked out by other people's typos.
+//   req.ip may be the inner proxy's address for everyone. So no key is the
+//   address alone: sign-in and reset add the email, and the link limiter adds
+//   the link itself. One person's expired link then never blocks anyone
+//   else's invitation. Guessing a link is no threat to limit: a link holds 64
+//   random hex characters, and query operators are refused (rejectQueryOperators).
 
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
 const ONE_HOUR = 60 * 60 * 1000;
@@ -58,12 +61,21 @@ const passwordResetRequestLimiter = limiter({
     'Too many password reset requests. Check your inbox, or try again in an hour.',
 });
 
-// Invitation and reset links that did not work. A valid link never counts.
+// The link a request carries: the body's token, or the path's last segment for
+// GET /api/auth/check-verification-token/:token. Hashed, so no key holds a token.
+const presentedLink = (req) =>
+  crypto
+    .createHash('sha256')
+    .update(String(req.body?.token ?? req.path.split('/').pop() ?? ''))
+    .digest('hex')
+    .slice(0, 32);
+
+// Retries of one invitation or reset link that did not work. A valid link never counts.
 const tokenLimiter = limiter({
   windowMs: FIFTEEN_MINUTES,
   limit: 5,
   skipSuccessfulRequests: true,
-  keyGenerator: (req) => `token:${clientIp(req)}`,
+  keyGenerator: (req) => `token:${clientIp(req)}:${presentedLink(req)}`,
   message:
     'Too many invalid or expired links. Wait 15 minutes, or ask your administrator for a new one.',
 });
