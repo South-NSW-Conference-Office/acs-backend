@@ -1,0 +1,78 @@
+# Unit tests (jest, no database). The backend has no build step. This does not
+# deploy. The `CI tests` job at the end is the one to make a required check: it
+# always reports.
+#
+# Runs on every PR into staging or main, after every merge (push) to them, and
+# by hand (Run workflow). Draft PRs skip the tests and `CI tests` fails with
+# "Not tested yet": mark the PR ready (`gh pr ready`) and the suite runs once.
+# A green left over from a draft would let the PR merge before its tests run.
+# Guards still run on drafts.
+#
+# Runs where the repository variable CI_RUNNER says: on morpheus when set, on
+# GitHub when not. PR code runs there, so this file must never use secrets,
+# a deploy environment or write access (lint/checks.mjs ci-runner-safe).
+# A failed run after a merge opens a "<branch> is red" issue (red-alert.yml).
+name: CI tests
+
+on:
+  pull_request:
+    branches: [staging, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a PR replaces that PR's old run. A run after a merge is
+# shared, so it always finishes.
+concurrency:
+  group: test-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  tests:
+    name: CI tests (unit tests)
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          # GitHub's cache never downloads on morpheus and stalls the job.
+          cache: ${{ !vars.CI_RUNNER && 'npm' || '' }}
+      # The lock file is written by npm 11, and Node 22 ships npm 10, which rejects it.
+      # Same as the Dockerfile (2e131ba).
+      - run: npm install -g npm@11 && npm ci --ignore-scripts
+      - run: npm test
+
+  ci:
+    name: CI tests
+    needs: [tests]
+    # Always runs, so the required check always reports. A skipped job counts
+    # as passed for branch protection, so this job must never be skipped.
+    if: ${{ always() }}
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - name: All tests passed
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          TESTS: ${{ needs.tests.result }}
+        run: |
+          if [ "$DRAFT" = "true" ]; then
+            echo "::error::Not tested yet: mark the PR ready (gh pr ready) and the tests run once."
+            exit 1
+          fi
+          if [ "$TESTS" = "cancelled" ]; then
+            echo "::error::The tests were cancelled, so they did not pass. Re-run the workflow."
+            exit 1
+          fi
+          if [ "$TESTS" != "success" ]; then
+            echo "::error::The tests ended as $TESTS."
+            exit 1
+          fi
+          echo "All tests passed."

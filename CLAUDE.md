@@ -1,0 +1,58 @@
+# acs-backend: rules for every bot and developer
+
+The Adventist Community Services API. Express and Mongoose, plain CommonJS JavaScript, no build step.
+
+## Branch flow
+
+- Branch from `staging` in your own worktree and open the PR into `staging`. Merge your own PR
+  when `Guards` and `CI tests` are green and nothing is running on `staging`
+  (`gh run list --branch staging --status in_progress`). Every merge redeploys the staging API.
+- `main` is production. Only Bem releases it: one PR from `staging` into `main`, which he
+  approves. Never push to `main` or merge into it yourself.
+- Since 2026-12-11. Before that, PRs went straight into `main` and `staging` fell three months
+  behind. If `staging` ever lacks a commit that is on `main`, merge `main` into `staging` first
+  (a merge commit, never a force push).
+
+## Rules
+
+1. Every bug fix ships with a lint rule that would have caught it, in the same PR
+   (`lint/BUG-RULES.md`, "Adding a rule"). If no static rule can catch it, say so in the PR and
+   add a regression test instead: a jest test in `__tests__/` that fails on the old code.
+2. Before shipping, run `npm run guards` and `npm test`. Both must pass.
+3. Hits that existed when a rule landed are listed in `eslint-suppressions.json`. A new hit fails.
+   Fix it. Never add it to the list.
+4. Tests are jest files in `__tests__/`. They need no database and no network.
+
+## Checks
+
+`npm run guards` runs every static check below. CI runs the same command on every PR.
+
+| Rule                                                                                                                          | Enforced by                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Each fixed bug stays fixed (register: `lint/BUG-RULES.md`)                                                                    | `npm run lint`                                                          |
+| An undefined name is an error, not a warning                                                                                  | `no-undef`                                                              |
+| Nothing reads the removed User `organizations` field. Use `authorizationService.isSuperAdmin(user)` and the assignment arrays | `acs/no-user-organizations`                                             |
+| Tell an id from a name with `isObjectIdHex` (`utils/objectId.js`), never `ObjectId.isValid`                                   | `acs/no-objectid-isvalid`                                               |
+| A route that reads `req.userPermissions` runs `authorize()` first                                                             | `acs/authorize-before-user-permissions`                                 |
+| Express error handlers take `(err, req, res, next)`                                                                           | `acs/error-handler-has-four-params`                                     |
+| `select()` and `populate()` name paths that are in the model schema                                                           | `acs/mongoose-paths`                                                    |
+| `.gitignore` never hides tests                                                                                                | `checks.mjs tests-tracked`                                              |
+| The next merge never cancels a running deploy                                                                                 | `checks.mjs deploy-never-cancels`                                       |
+| Workflows that can run on morpheus hold no secrets, deploy environment or write access                                        | `checks.mjs ci-runner-safe`                                             |
+| Every rule and check fails on its bug                                                                                         | `npm run test:guards`                                                   |
+| Prettier formatting                                                                                                           | Nothing yet. `format:check` fails on old files, see `lint/BUG-RULES.md` |
+
+## CI
+
+- **Guards** (`.github/workflows/guards.yml`) runs `npm run guards` on every PR into `staging` or
+  `main`, drafts included.
+- **CI tests** (`.github/workflows/test.yml`) runs `npm test` on every PR, after every merge into
+  `staging` or `main`, and by hand. Its last job, `CI tests`, always reports, so make it the
+  required check. On a draft PR it fails with "Not tested yet". Run `gh pr ready` and the tests run once.
+- Both run on morpheus while the repository variable `CI_RUNNER` is set (for example
+  `["self-hosted","morpheus-ci"]`), and on GitHub's machines when it is not set. They run PR code,
+  so they never use secrets or write access.
+- A failed `CI tests` run after a merge opens a "<branch> is red" issue (`red-alert.yml`). Fix it
+  before you merge anything else.
+- Deploys (`docker-deploy.yml` for `main`, `docker-deploy-staging.yml` for `staging`) queue. They
+  never cancel each other.
