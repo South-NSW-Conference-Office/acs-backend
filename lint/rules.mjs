@@ -829,6 +829,60 @@ const mediaUsableByCaller = {
   },
 };
 
+// Team types, service types, permissions, site pages and testimonies are one
+// catalogue for every union: no union, conference or church on them. authorize()
+// drops the scope suffix, so authorize('teams.manage') let a conference admin's
+// 'teams.manage:subordinate' ("the teams below me") rename, switch off and delete
+// the team types every union uses. A catalogue has no branch to scope a grant to,
+// so its writes never stand on a branch-scoped permission.
+const CATALOGUE_MODULE = /(^|\/)(models\/(TeamType|ServiceType|PageContent|PageContentVersion|Permission|PermissionCategory|Testimony)|services\/serviceTypeService)(\.js)?$/;
+const BRANCH_RESOURCES = new Set(['unions', 'conferences', 'churches', 'teams', 'services', 'users', 'organizations']);
+const WRITE_VERBS = new Set(['post', 'put', 'patch', 'delete']);
+
+const catalogueWriteNotBranchScoped = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-shared-catalogues)', 'A write to a system-wide catalogue is not gated by a branch-scoped permission.'),
+    messages: {
+      scoped:
+        "authorize('{{permission}}') drops the scope, so '{{resource}}.<action>:subordinate' or ':own' passes, and {{catalogue}} has no union, conference or church to scope to. Gate this write with requireSuperAdmin.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const catalogues = new Set(); // identifiers bound to require() of a catalogue module
+    const writes = []; // router.post/put/patch/delete(...) calls, checked once every require is seen
+    const branchPermission = (arg) => {
+      if (arg.type !== 'CallExpression' || !/^authorize/.test(calleeName(arg) ?? '')) return null;
+      const permission = stringValue(arg.arguments[0]);
+      const resource = permission?.split('.')[0];
+      return resource && BRANCH_RESOURCES.has(resource) ? { permission, resource } : null;
+    };
+    return {
+      VariableDeclarator(node) {
+        const source = requireSource(node.init);
+        if (source !== null && CATALOGUE_MODULE.test(source) && node.id.type === 'Identifier') catalogues.add(node.id.name);
+      },
+      CallExpression(node) {
+        if (node.callee.type === 'MemberExpression' && WRITE_VERBS.has(calleeName(node))) writes.push(node);
+      },
+      'Program:exit'() {
+        if (catalogues.size === 0) return;
+        const uses = new RegExp(`\\b(${[...catalogues].join('|')})\\b`);
+        for (const call of writes) {
+          const gates = call.arguments.filter(branchPermission);
+          const catalogue = call.arguments
+            .filter((arg) => !gates.includes(arg))
+            .map((arg) => context.sourceCode.getText(arg).match(uses)?.[1])
+            .find(Boolean);
+          if (!catalogue) continue;
+          for (const gate of gates) context.report({ node: gate, messageId: 'scoped', data: { ...branchPermission(gate), catalogue } });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -848,6 +902,7 @@ export const plugin = {
     'no-user-permissions': noUserPermissions,
     'release-owned-images': releaseOwnedImages,
     'media-usable-by-caller': mediaUsableByCaller,
+    'catalogue-write-not-branch-scoped': catalogueWriteNotBranchScoped,
   },
 };
 

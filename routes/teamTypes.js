@@ -248,12 +248,14 @@ router.post(
   }
 );
 
-// Update a team type
+// Update a team type. Super admin only, like create: the catalogue has no
+// union, conference or church to scope to, and authorize('teams.manage') let a
+// conference admin's 'teams.manage:subordinate' switch off a type every union uses.
 router.put(
   '/:id',
   validateObjectId('id'),
   authenticateToken,
-  authorize('teams.manage'),
+  requireSuperAdmin,
   async (req, res) => {
     try {
       const { name, description, isActive } = req.body;
@@ -310,12 +312,12 @@ router.put(
   }
 );
 
-// Delete a team type
+// Delete a team type. Super admin only, as for update.
 router.delete(
   '/:id',
   validateObjectId('id'),
   authenticateToken,
-  authorize('teams.manage'),
+  requireSuperAdmin,
   async (req, res) => {
     try {
       const teamType = await TeamType.findById(req.params.id);
