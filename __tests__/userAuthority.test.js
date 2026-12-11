@@ -16,12 +16,13 @@ const authorizationService = require('../services/authorizationService');
 const canActOnUser = (...args) => authorizationService.canActOnUser(...args);
 const canGrantRole = (...args) => authorizationService.canGrantRole(...args);
 
-// The system roles, as Role.createSystemRoles stores them (the parts that matter).
+// The system roles, as Role.createSystemRoles stores them (the parts that matter:
+// a giver must hold every permission of the role they give).
 const ROLES = {
   super_admin: { name: 'super_admin', hierarchyLevel: 0, canManage: [1, 2, 3, 4], permissions: ['*'] },
-  union_admin: { name: 'union_admin', hierarchyLevel: 0, canManage: [1, 2, 3, 4], permissions: ['users.manage:subordinate'] },
-  conference_admin: { name: 'conference_admin', hierarchyLevel: 1, canManage: [2, 3, 4], permissions: ['users.manage:subordinate'] },
-  church_admin: { name: 'church_admin', hierarchyLevel: 2, canManage: [3, 4], permissions: ['users.manage:own'] },
+  union_admin: { name: 'union_admin', hierarchyLevel: 0, canManage: [1, 2, 3, 4], permissions: ['users.manage:subordinate', 'services.read:subordinate'] },
+  conference_admin: { name: 'conference_admin', hierarchyLevel: 1, canManage: [2, 3, 4], permissions: ['users.manage:subordinate', 'services.read:subordinate'] },
+  church_admin: { name: 'church_admin', hierarchyLevel: 2, canManage: [3, 4], permissions: ['users.manage:own', 'services.read:own'] },
   church_viewer: { name: 'church_viewer', hierarchyLevel: 2, canManage: [], permissions: ['services.read:public'] },
   team_leader: { name: 'team_leader', hierarchyLevel: 3, canManage: [4], permissions: ['users.read:team'] },
   // A custom role an admin might make.

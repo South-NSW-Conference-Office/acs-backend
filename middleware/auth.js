@@ -137,9 +137,12 @@ const resolveOrgLevelPermissions = async (user) => {
     return { role: null, permissions: [] };
   }
 
+  // '*' in a role is not super admin: only authorizationService.isSuperAdmin
+  // grants everything, and authorize() asks it first. A role manager who wrote
+  // ["*"] into their own role passed every authorize() gate.
   const permissions = new Set();
   (bestRole.permissions || []).forEach((p) => {
-    if (typeof p === 'string') permissions.add(p);
+    if (typeof p === 'string' && p !== '*') permissions.add(p);
   });
   hierarchicalAuthService
     .getImplicitPermissions(bestLevel)
@@ -270,10 +273,8 @@ const checkPermission = (userPermissions, requiredPermission) => {
     return false;
   }
 
-  // Check for wildcard permissions
-  if (userPermissions.includes('*') || userPermissions.includes('all')) {
-    return true;
-  }
+  // No '*' or 'all' wildcard: super admins never get here (authorize() lets
+  // them through first), and in anyone else's role it granted everything.
 
   // Check exact match
   if (userPermissions.includes(requiredPermission)) {

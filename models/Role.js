@@ -1,5 +1,8 @@
 const mongoose = require('mongoose');
 
+// The hierarchy number of each role level, 0 (union) highest.
+const HIERARCHY_LEVEL = { union: 0, conference: 1, church: 2, team: 3, service: 4 };
+
 const roleSchema = new mongoose.Schema(
   {
     name: {
@@ -21,21 +24,21 @@ const roleSchema = new mongoose.Schema(
       lowercase: true,
     },
 
-    // HIERARCHICAL LEVEL NUMBER (0=highest, 4=lowest)
+    // HIERARCHICAL LEVEL NUMBER (0=highest, 4=lowest), always the one for
+    // `level`. The default was `levelMap[this.level] || 2`, and union's 0 is
+    // falsy, so every custom union role was stored at 2 (church) and any
+    // conference admin could give it. The getter reads through `level`, so roles
+    // stored that way, or whose level was edited later, rank right too.
     hierarchyLevel: {
       type: Number,
       required: true,
       min: 0,
       max: 4,
       default: function () {
-        const levelMap = {
-          union: 0,
-          conference: 1,
-          church: 2,
-          team: 3,
-          service: 4,
-        };
-        return levelMap[this.level] || 2;
+        return HIERARCHY_LEVEL[this.level];
+      },
+      get: function (stored) {
+        return HIERARCHY_LEVEL[this.level] ?? stored;
       },
     },
 
@@ -356,7 +359,10 @@ roleSchema.statics.createSystemRoles = async function () {
       level: 'church',
       hierarchyLevel: 2,
       canManage: [],
-      permissions: ['services.read:public', 'stories.read:public'],
+      // No 'stories.read:public': no route asks for stories.read, and no admin
+      // role holds it, so no admin could give this role (canGrantRole gives only
+      // permissions the giver holds).
+      permissions: ['services.read:public'],
       description: 'Read-only access to public information',
       roleCategory: 'viewer',
       isSystem: true,
@@ -369,46 +375,6 @@ roleSchema.statics.createSystemRoles = async function () {
       new: true,
     });
   }
-};
-
-// Method to check if user has permission
-roleSchema.methods.hasPermission = function (requiredPermission) {
-  if (
-    !this.permissions ||
-    !Array.isArray(this.permissions) ||
-    this.permissions.length === 0
-  ) {
-    return false;
-  }
-
-  // Check for wildcard permissions
-  if (this.permissions.includes('*') || this.permissions.includes('all')) {
-    return true;
-  }
-
-  // Check exact match
-  if (this.permissions.includes(requiredPermission)) {
-    return true;
-  }
-
-  // Check resource wildcard (e.g., 'users.*' matches 'users.create')
-  const [resource, action] = requiredPermission.split('.');
-  if (this.permissions.includes(`${resource}.*`)) {
-    return true;
-  }
-
-  // Check for scoped permissions (e.g., 'churches.create:subordinate' matches 'churches.create')
-  const matchesScoped = this.permissions.some((permission) => {
-    const [permResource, permActionWithScope] = permission.split('.');
-    if (!permActionWithScope || !permActionWithScope.includes(':')) {
-      return false;
-    }
-
-    const [permAction] = permActionWithScope.split(':');
-    return permResource === resource && permAction === action;
-  });
-
-  return matchesScoped;
 };
 
 // NEW: Check if role can manage a specific hierarchy level
@@ -425,10 +391,12 @@ roleSchema.methods.canAccessEntity = function (
   return targetHierarchyPath.startsWith(userHierarchyPath);
 };
 
-// Method to check if role has reached user quota
+// Method to check if role has reached user quota. `exceptUserId` is the user
+// about to get the role: if they already count here, they do not count twice.
 roleSchema.methods.checkQuota = async function (
   entityId = null,
-  entityType = 'church'
+  entityType = 'church',
+  exceptUserId = null
 ) {
   if (!this.quotaLimits || !this.quotaLimits.maxUsers) {
     return { allowed: true, current: 0, max: null };
@@ -566,6 +534,8 @@ roleSchema.methods.checkQuota = async function (
       };
       break;
   }
+
+  if (exceptUserId) query = { $and: [query, { _id: { $ne: exceptUserId } }] };
 
   const currentCount = await User.countDocuments(query);
   const allowed = currentCount < this.quotaLimits.maxUsers;
