@@ -1,5 +1,8 @@
 const mongoose = require('mongoose');
 
+// The hierarchy number of each role level, 0 (union) highest.
+const HIERARCHY_LEVEL = { union: 0, conference: 1, church: 2, team: 3, service: 4 };
+
 const roleSchema = new mongoose.Schema(
   {
     name: {
@@ -21,21 +24,21 @@ const roleSchema = new mongoose.Schema(
       lowercase: true,
     },
 
-    // HIERARCHICAL LEVEL NUMBER (0=highest, 4=lowest)
+    // HIERARCHICAL LEVEL NUMBER (0=highest, 4=lowest), always the one for
+    // `level`. The default was `levelMap[this.level] || 2`, and union's 0 is
+    // falsy, so every custom union role was stored at 2 (church) and any
+    // conference admin could give it. The getter reads through `level`, so roles
+    // stored that way, or whose level was edited later, rank right too.
     hierarchyLevel: {
       type: Number,
       required: true,
       min: 0,
       max: 4,
       default: function () {
-        const levelMap = {
-          union: 0,
-          conference: 1,
-          church: 2,
-          team: 3,
-          service: 4,
-        };
-        return levelMap[this.level] || 2;
+        return HIERARCHY_LEVEL[this.level];
+      },
+      get: function (stored) {
+        return HIERARCHY_LEVEL[this.level] ?? stored;
       },
     },
 
@@ -356,7 +359,10 @@ roleSchema.statics.createSystemRoles = async function () {
       level: 'church',
       hierarchyLevel: 2,
       canManage: [],
-      permissions: ['services.read:public', 'stories.read:public'],
+      // No 'stories.read:public': no route asks for stories.read, and no admin
+      // role holds it, so no admin could give this role (canGrantRole gives only
+      // permissions the giver holds).
+      permissions: ['services.read:public'],
       description: 'Read-only access to public information',
       roleCategory: 'viewer',
       isSystem: true,

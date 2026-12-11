@@ -487,6 +487,37 @@ const superAdminViaService = {
   },
 };
 
+// Hierarchy level 0 is union, and 0 is falsy. `levelMap[this.level] || 2` stored
+// every custom union role at level 2 (church), so conference admins could give it;
+// `creationLevels[type] || 4` and `role.hierarchyLevel || 4` made the same mistake
+// before. A level, or a lookup that yields one, is defaulted with ??.
+const yieldsLevel = (node) => {
+  const n = unwrap(node);
+  if (isLevel(n)) return true;
+  return n?.type === 'MemberExpression' && n.computed && (isLevel(n.property) || /levels?(map)?$/i.test(n.object.name ?? ''));
+};
+
+const levelDefaultNullish = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-roles)', 'Default a hierarchy level with ??, not ||.'),
+    messages: {
+      or: 'Hierarchy level 0 (union) is falsy, so `||` turns it into {{fallback}}. Use `??`.',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      LogicalExpression(node) {
+        if (node.operator !== '||' || !yieldsLevel(node.left)) return;
+        if (node.right.type === 'Literal' && typeof node.right.value === 'number') {
+          context.report({ node, messageId: 'or', data: { fallback: String(node.right.value) } });
+        }
+      },
+    };
+  },
+};
+
 // middleware/hierarchicalAuth.js and routes/superAdmin.js carried their own
 // authenticateToken / requireSuperAdmin / validateOrganizationContext. The copies
 // drifted: one requireSuperAdmin let union admins in, two refused super admins by role.
@@ -700,6 +731,7 @@ export const plugin = {
     'org-assignments-via-service': orgAssignmentsViaService,
     'hierarchical-auth-reads-param': hierarchicalAuthReadsParam,
     'no-context-header': noContextHeader,
+    'level-default-nullish': levelDefaultNullish,
   },
 };
 

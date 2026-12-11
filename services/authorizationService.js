@@ -362,9 +362,10 @@ class AuthorizationService {
   }
 
   /**
-   * Whether `caller` may give `role` at `entity`: inside their branch and below
-   * their own role. Only a super admin may give super_admin, and nobody gives a
-   * role that was switched off or deleted.
+   * Whether `caller` may give `role` at `entity`: inside their branch, below
+   * their own role, and carrying no permission their own role lacks. Only a
+   * super admin may give super_admin, and nobody gives a role that was switched
+   * off or deleted.
    * @param {Object} caller - The signed-in user, populated as for canActOnUser
    * @param {Object} role - Role document
    * @param {Object} entity - Union, Conference or Church document
@@ -378,7 +379,11 @@ class AuthorizationService {
 
     return authorityOf(caller, 'assign', this).some(
       (held) =>
-        isWithin(entity.hierarchyPath, held.path) && isBelow(role, held.role)
+        isWithin(entity.hierarchyPath, held.path) &&
+        isBelow(role, held.role) &&
+        (role.permissions || []).every((permission) =>
+          covers(held.role.permissions || [], permission)
+        )
     );
   }
 
@@ -503,5 +508,26 @@ function isBelow(role, than) {
 }
 
 const isAtOrBelow = (role, than) => role.hierarchyLevel >= than.hierarchyLevel;
+
+// Whether the permission list `held` covers `permission`: the same resource and
+// action, or `manage` or `*` on that resource, the way authorize() matches them.
+// The scope (':own', ':subordinate') is not compared: a role is given inside the
+// giver's branch and below their role. '*' alone, the super admin's, is covered
+// by no list.
+function covers(held, permission) {
+  const parse = (value) => {
+    const [resource, rest = ''] = String(value).split('.');
+    return [resource, rest.split(':')[0]];
+  };
+  const [resource, action] = parse(permission);
+  if (!action) return false;
+  return held.some((own) => {
+    const [ownResource, ownAction] = parse(own);
+    return (
+      ownResource === resource &&
+      (ownAction === action || ownAction === 'manage' || ownAction === '*')
+    );
+  });
+}
 
 module.exports = new AuthorizationService();

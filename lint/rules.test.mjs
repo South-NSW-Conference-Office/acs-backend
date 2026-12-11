@@ -308,3 +308,22 @@ run(
     ["const conferenceId = req.get('X-Conference-Id'); const teamId = req.header('x-team-id');", 2],
   ]
 );
+
+run(
+  'level-default-nullish',
+  [
+    // pending (fix/rbac-roles) models/Role.js, and the two earlier fixes
+    'const level = levelMap[this.level] ?? 2;',
+    'return creationLevels[entityType.toLowerCase()] ?? 4;',
+    'const hierarchyLevel = assignment.role.hierarchyLevel ?? 4;',
+    // Not a level: a missing count or a string is fine with ||.
+    "const days = retentionDays[category] || 90; const name = role.level || 'church';",
+  ],
+  [
+    // models/Role.js before the fix: union's 0 became 2
+    ['const levelMap = { union: 0, church: 2 }; return levelMap[this.level] || 2;', 1],
+    // hierarchicalAuthService.getEntityCreationLevel and routes/auth.js, before their fixes
+    ['return creationLevels[entityType.toLowerCase()] || 4;', 1],
+    ['const hierarchyLevel = assignment.role.hierarchyLevel || 4; const lvl = userLevel || 3;', 2],
+  ]
+);
