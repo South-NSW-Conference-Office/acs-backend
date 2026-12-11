@@ -9,6 +9,20 @@ const logger = require('../../services/loggerService');
 
 const router = express.Router();
 
+// Active users who hold the role through any hierarchical assignment, the way
+// Role.checkQuota counts a system-wide role. This used to count
+// organizations.role, which the User schema no longer has, so every role
+// showed 0 users.
+const countActiveHolders = (roleId) =>
+  User.countDocuments({
+    $or: [
+      { 'unionAssignments.role': roleId },
+      { 'conferenceAssignments.role': roleId },
+      { 'churchAssignments.role': roleId },
+    ],
+    isActive: { $ne: false },
+  });
+
 router.get('/', authenticateToken, requireSuperAdmin, async (req, res) => {
   try {
     const roles = await Role.find({
@@ -17,10 +31,7 @@ router.get('/', authenticateToken, requireSuperAdmin, async (req, res) => {
 
     const roleLimitsWithCounts = await Promise.all(
       roles.map(async (role) => {
-        const currentCount = await User.countDocuments({
-          'organizations.role': role._id,
-          isActive: { $ne: false },
-        });
+        const currentCount = await countActiveHolders(role._id);
 
         return {
           role: role.name,
@@ -64,10 +75,7 @@ router.put('/', authenticateToken, requireSuperAdmin, async (req, res) => {
       return res.status(404).json({ message: 'Role not found' });
     }
 
-    const currentUserCount = await User.countDocuments({
-      'organizations.role': roleDoc._id,
-      isActive: { $ne: false },
-    });
+    const currentUserCount = await countActiveHolders(roleDoc._id);
 
     if (maxUsers < currentUserCount) {
       return res.status(400).json({
