@@ -68,7 +68,7 @@ router.get('/public', async (req, res) => {
       .populate('churchId', 'name')
       .populate('leaderId', 'name')
       .select(
-        'name description category type churchId leaderId location memberCount banner profilePhoto tags createdAt'
+        'name description category churchId leaderId location memberCount banner profilePhoto tags createdAt'
       )
       .sort('-createdAt')
       .limit(50);
@@ -83,7 +83,7 @@ router.get('/public', async (req, res) => {
 router.get('/public/:id', validateObjectId('id'), async (req, res) => {
   try {
     const team = await Team.findById(req.params.id)
-      .populate('churchId', 'name address')
+      .populate('churchId', 'name location.address')
       .populate('leaderId', 'name email');
 
     if (!team) {

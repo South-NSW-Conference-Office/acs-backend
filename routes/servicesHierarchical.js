@@ -174,7 +174,7 @@ router.get(
 router.get('/public/:id', validateObjectId('id'), async (req, res) => {
   try {
     const service = await Service.findById(req.params.id)
-      .populate('teamId', 'name type')
+      .populate('teamId', 'name category')
       .populate('churchId', 'name');
 
     if (!service) {
@@ -238,7 +238,7 @@ router.get('/public', async (req, res) => {
 
     // Populate minimal data for public view
     await Service.populate(services, [
-      { path: 'teamId', select: 'name type' },
+      { path: 'teamId', select: 'name category' },
       { path: 'churchId', select: 'name' },
     ]);
 
@@ -411,7 +411,7 @@ router.put(
 
       await Service.findByIdAndUpdate(service._id, { $set: dotUpdates });
       const updated = await Service.findById(service._id)
-        .populate('teamId', 'name type')
+        .populate('teamId', 'name category')
         .populate('churchId', 'name');
 
       // Replace service reference for response
