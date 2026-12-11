@@ -1,18 +1,30 @@
 const express = require('express');
 const router = express.Router();
-const mongoose = require('mongoose');
+const { isObjectIdHex } = require('../utils/objectId');
 const { body, validationResult } = require('express-validator');
 const VolunteerRole = require('../models/VolunteerRole');
 const Service = require('../models/Service');
 const { authenticateToken, authorize } = require('../middleware/auth');
 const asyncHandler = require('../utils/asyncHandler');
 const authorizationService = require('../services/authorizationService');
+const {
+  canManageService,
+  getServiceScopeQuery,
+} = require('../middleware/serviceAuth');
+
+// An opportunity belongs to a service, so whoever may edit the service may
+// manage its opportunities. This used to compare user.organizations with
+// opportunity.organization; neither field exists, so everyone but a super admin
+// was refused. A super admin may also clean up one whose service is gone.
+const canManageOpportunitiesOf = async (user, service) =>
+  authorizationService.isSuperAdmin(user) ||
+  canManageService(user, service?.teamId, 'services.update');
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {
   return (req, res, next) => {
     const value = req.params[paramName];
-    if (value && !mongoose.Types.ObjectId.isValid(value)) {
+    if (value && !isObjectIdHex(value)) {
       return res.status(400).json({
         success: false,
         message: `Invalid ${paramName} format`,
@@ -71,37 +83,24 @@ router.get(
   authenticateToken,
   authorize('services.manage'),
   asyncHandler(async (req, res) => {
-    const { search, serviceId, status, category, organizationId } = req.query;
-    const user = req.user;
+    const { search, serviceId, status, category } = req.query;
 
     // Build query
     const query = {};
 
-    // Check if user is super admin by looking at their role assignments
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
-
-    if (isSuperAdmin) {
-      // Super admin can see all opportunities
-      if (organizationId) {
-        query.organization = organizationId;
-      }
-    } else {
-      // Other users can only see opportunities from their organizations
-      const userOrgs = user.organizations || [];
-
-      if (userOrgs.length > 0) {
-        // Extract organization IDs from the user.organizations array
-        const orgIds = userOrgs.map((org) => org.organization._id);
-        query.organization = { $in: orgIds };
-      } else {
-        // User has no organizations, return empty result
-        return res.json([]);
-      }
+    // Only the opportunities of services the user may manage (all of them for a
+    // super admin), optionally narrowed to one service.
+    const serviceFilters = [];
+    const scope = await getServiceScopeQuery(req.user);
+    if (Object.keys(scope).length > 0) {
+      const serviceIds = await Service.find(scope).distinct('_id');
+      serviceFilters.push({ service: { $in: serviceIds } });
     }
-
-    // Service filtering
     if (serviceId) {
-      query.service = serviceId;
+      serviceFilters.push({ service: serviceId });
+    }
+    if (serviceFilters.length > 0) {
+      query.$and = serviceFilters;
     }
 
     // Status filtering
@@ -124,15 +123,7 @@ router.get(
     }
 
     const opportunities = await VolunteerRole.find(query)
-      .populate({
-        path: 'service',
-        select: 'name type organization',
-        populate: {
-          path: 'organization',
-          select: 'name type',
-        },
-      })
-      .populate('organization', 'name type')
+      .populate('service', 'name type churchId')
       .populate('createdBy', 'name email')
       .sort({ createdAt: -1 }) // Sort by newest first
       .limit(1000); // Reasonable limit
@@ -147,23 +138,9 @@ router.get(
   authenticateToken,
   authorize('services.manage'),
   asyncHandler(async (req, res) => {
-    const user = req.user;
-    const query = { status: 'active' };
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
+    const scope = await getServiceScopeQuery(req.user);
 
-    if (!isSuperAdmin) {
-      const churchIds = (user.teamAssignments || [])
-        .filter((a) => a.teamId && a.teamId.churchId)
-        .map((a) => a.teamId.churchId._id);
-
-      if (churchIds.length > 0) {
-        query.churchId = { $in: churchIds };
-      } else {
-        return res.json([]);
-      }
-    }
-
-    const services = await Service.find(query)
+    const services = await Service.find({ ...scope, status: 'active' })
       .select('name type churchId')
       .populate('churchId', 'name')
       .sort({ name: 1 });
@@ -180,15 +157,7 @@ router.get(
   authorize('services.manage'),
   asyncHandler(async (req, res) => {
     const opportunity = await VolunteerRole.findById(req.params.id)
-      .populate({
-        path: 'service',
-        select: 'name type organization',
-        populate: {
-          path: 'organization',
-          select: 'name type',
-        },
-      })
-      .populate('organization', 'name type')
+      .populate('service', 'name type churchId')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email');
 
@@ -219,17 +188,10 @@ router.post(
 
     // Check if user has permission to manage this service
     const user = req.user;
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
-
-    if (!isSuperAdmin) {
-      const churchIds = (user.teamAssignments || [])
-        .filter((a) => a.teamId && a.teamId.churchId)
-        .map((a) => a.teamId.churchId._id.toString());
-      if (!churchIds.includes(service.churchId.toString())) {
-        return res
-          .status(403)
-          .json({ error: 'Insufficient permissions for this service' });
-      }
+    if (!(await canManageOpportunitiesOf(user, service))) {
+      return res
+        .status(403)
+        .json({ error: 'Insufficient permissions for this service' });
     }
 
     // Create volunteer opportunity — pick allowed fields (no mass assignment)
@@ -277,7 +239,8 @@ router.put(
 
     // Find existing opportunity
     const opportunity = await VolunteerRole.findById(req.params.id).populate(
-      'service'
+      'service',
+      'name type churchId teamId'
     );
 
     if (!opportunity) {
@@ -286,17 +249,10 @@ router.put(
 
     // Check permissions
     const user = req.user;
-    // Check if user is super admin by looking at their role assignments
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
-
-    if (!isSuperAdmin) {
-      const userOrgs = user.organizations || [];
-      const orgIds = userOrgs.map((org) => org.organization._id.toString());
-      if (!orgIds.includes(opportunity.organization.toString())) {
-        return res
-          .status(403)
-          .json({ error: 'Insufficient permissions for this opportunity' });
-      }
+    if (!(await canManageOpportunitiesOf(user, opportunity.service))) {
+      return res
+        .status(403)
+        .json({ error: 'Insufficient permissions for this opportunity' });
     }
 
     // Update opportunity (service cannot be changed)
@@ -322,15 +278,6 @@ router.put(
     await opportunity.save();
 
     // Populate the updated opportunity for response
-    await opportunity.populate({
-      path: 'service',
-      select: 'name type organization',
-      populate: {
-        path: 'organization',
-        select: 'name type',
-      },
-    });
-    await opportunity.populate('organization', 'name type');
     await opportunity.populate('updatedBy', 'name email');
 
     res.json(opportunity);
@@ -344,25 +291,20 @@ router.delete(
   authenticateToken,
   authorize('services.manage'),
   asyncHandler(async (req, res) => {
-    const opportunity = await VolunteerRole.findById(req.params.id);
+    const opportunity = await VolunteerRole.findById(req.params.id).populate(
+      'service',
+      'teamId'
+    );
 
     if (!opportunity) {
       return res.status(404).json({ error: 'Volunteer opportunity not found' });
     }
 
     // Check permissions
-    const user = req.user;
-    // Check if user is super admin by looking at their role assignments
-    const isSuperAdmin = authorizationService.isSuperAdmin(user);
-
-    if (!isSuperAdmin) {
-      const userOrgs = user.organizations || [];
-      const orgIds = userOrgs.map((org) => org.organization._id.toString());
-      if (!orgIds.includes(opportunity.organization.toString())) {
-        return res
-          .status(403)
-          .json({ error: 'Insufficient permissions for this opportunity' });
-      }
+    if (!(await canManageOpportunitiesOf(req.user, opportunity.service))) {
+      return res
+        .status(403)
+        .json({ error: 'Insufficient permissions for this opportunity' });
     }
 
     // Hard delete - permanently remove from database

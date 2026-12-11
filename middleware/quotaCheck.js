@@ -1,5 +1,4 @@
 const Role = require('../models/Role');
-const User = require('../models/User');
 const logger = require('../services/loggerService');
 const { isObjectIdHex } = require('../utils/objectId');
 
@@ -226,79 +225,9 @@ const getQuotaStatus = async (req, res) => {
   }
 };
 
-/**
- * Middleware to validate role assignment changes don't exceed quotas
- */
-const checkRoleChangeQuota = async (req, res, next) => {
-  try {
-    const { newRoleId, userId } = req.body;
-    const organizationId = req.body.organizationId || req.organizationId;
-
-    if (!newRoleId) {
-      return next();
-    }
-
-    // Get current user's role
-    const user = await User.findById(userId).populate(
-      'unionAssignments.role conferenceAssignments.role churchAssignments.role'
-    );
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found',
-      });
-    }
-
-    // Check if user already has this role in the organization
-    const existingAssignment = user.organizations.find(
-      (org) => org.organization.toString() === organizationId.toString()
-    );
-
-    if (
-      existingAssignment &&
-      existingAssignment.role._id.toString() === newRoleId
-    ) {
-      // No change, proceed
-      return next();
-    }
-
-    // Get new role
-    const newRole = await Role.findById(newRoleId);
-    if (!newRole) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid role specified',
-      });
-    }
-
-    // Check quota for new role
-    if (newRole.quotaLimits && newRole.quotaLimits.maxUsers) {
-      const quotaStatus = await newRole.checkQuota(organizationId, 'church'); // Default entity type for role changes
-
-      if (!quotaStatus.allowed) {
-        return res.status(403).json({
-          success: false,
-          message: `Cannot change role: ${newRole.displayName} quota exceeded`,
-          quota: quotaStatus,
-        });
-      }
-    }
-
-    next();
-  } catch (error) {
-    logger.error('Role change quota check error:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Error checking role change quota',
-      err: error.message,
-    });
-  }
-};
-
 module.exports = {
   checkRoleQuota,
   checkBulkQuota,
   getQuotaStatus,
-  checkRoleChangeQuota,
   findRoleByIdOrName,
 };

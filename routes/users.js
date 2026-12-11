@@ -400,6 +400,9 @@ router.get('/:userId/roles', authorize('users.read'), async (req, res) => {
           },
         },
       })
+      .populate('unionAssignments.role unionAssignments.union')
+      .populate('conferenceAssignments.role conferenceAssignments.conference')
+      .populate('churchAssignments.role churchAssignments.church')
       .select('-password');
 
     if (!user) {
@@ -409,7 +412,14 @@ router.get('/:userId/roles', authorize('users.read'), async (req, res) => {
       });
     }
 
-    res.json(user.organizations);
+    // This answered with user.organizations, a field the User schema no longer
+    // has, so the body was empty.
+    res.json({
+      unionAssignments: user.unionAssignments,
+      conferenceAssignments: user.conferenceAssignments,
+      churchAssignments: user.churchAssignments,
+      teamAssignments: user.teamAssignments,
+    });
   } catch (error) {
     // Error fetching user roles
     res.status(500).json({
@@ -1320,11 +1330,13 @@ router.get('/:userId/teams', authorize('users.read'), async (req, res) => {
       });
     }
 
+    // A team belongs to a church. This populated the team's organizationId,
+    // which Team does not have, so mongoose threw for anyone in a team.
     const user = await User.findById(userId).populate({
       path: 'teamAssignments.teamId',
       populate: {
-        path: 'organizationId',
-        select: 'name type',
+        path: 'churchId',
+        select: 'name',
       },
     });
 

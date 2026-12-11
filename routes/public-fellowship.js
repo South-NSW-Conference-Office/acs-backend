@@ -28,7 +28,7 @@ router.get('/', async (req, res) => {
 
     const churches = await Church.find(churchQuery)
       .select(
-        'name code location contact facilities services outreach conferenceId metadata hasMeals mealDay website'
+        'name code location contact facilities services outreach conferenceId metadata hasMeals mealDay'
       )
       .populate('conferenceId', 'name code')
       .sort('name');
@@ -62,7 +62,7 @@ router.get('/', async (req, res) => {
       address: church.location?.address?.street || `${church.location?.address?.city || ''} ${church.location?.address?.state || ''} ${church.location?.address?.postalCode || ''}`.trim() || null,
       lat: church.location?.coordinates?.latitude || null,
       lng: church.location?.coordinates?.longitude || null,
-      website: church.website || church.contact?.website || null,
+      website: church.contact?.website || null,
     }));
 
     res.json({
