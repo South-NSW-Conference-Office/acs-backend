@@ -260,12 +260,18 @@ app.use('*', (req, res) => {
 // Error handling middleware
 // eslint-disable-next-line no-unused-vars
 app.use((error, req, res, next) => {
-  logger.error(`[ERROR] Unhandled error in ${req.method} ${req.path}:`, {
-    error: error.message,
-    stack: error.stack,
-  });
-
   const statusCode = error.statusCode || error.status || 500;
+
+  // A 4xx is a refusal the code meant (AppError 403 "You cannot add this user
+  // to the team"), not a crash: every one was logged as an unhandled error.
+  if (statusCode >= 500) {
+    logger.error(`[ERROR] Unhandled error in ${req.method} ${req.path}:`, {
+      error: error.message,
+      stack: error.stack,
+    });
+  } else {
+    logger.warn(`[REFUSED] ${req.method} ${req.path} ${statusCode}: ${error.message}`);
+  }
 
   res.status(statusCode).json({
     success: false,
