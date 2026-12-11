@@ -1329,11 +1329,13 @@ router.get('/:userId/teams', authorize('users.read'), async (req, res) => {
       });
     }
 
+    // A team belongs to a church. This populated the team's organizationId,
+    // which Team does not have, so mongoose threw for anyone in a team.
     const user = await User.findById(userId).populate({
       path: 'teamAssignments.teamId',
       populate: {
-        path: 'organizationId',
-        select: 'name type',
+        path: 'churchId',
+        select: 'name',
       },
     });
 
