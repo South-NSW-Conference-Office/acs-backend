@@ -85,7 +85,8 @@ router.get('/public/:id', validateObjectId('id'), async (req, res) => {
   try {
     const team = await Team.findById(req.params.id)
       .populate('churchId', 'name location.address')
-      .populate('leaderId', 'name email');
+      // Public: the leader's name only, never their personal email.
+      .populate('leaderId', 'name');
 
     if (!team) {
       return res
