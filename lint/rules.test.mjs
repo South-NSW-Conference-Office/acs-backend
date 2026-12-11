@@ -308,3 +308,25 @@ run(
     ["const conferenceId = req.get('X-Conference-Id'); const teamId = req.header('x-team-id');", 2],
   ]
 );
+
+run(
+  'catalogue-write-not-branch-scoped',
+  [
+    // routes/teamTypes.js after the fix
+    "const TeamType = require('../models/TeamType'); router.put('/:id', authenticateToken, requireSuperAdmin, async (req, res) => { await TeamType.findById(req.params.id); });",
+    // Reads stay with the scoped permission.
+    "const TeamType = require('../models/TeamType'); router.get('/all', authorize('teams.read'), async (req, res) => TeamType.find({}));",
+    // A team belongs to a church, so a branch-scoped grant is the right gate.
+    "const Team = require('../models/Team'); router.put('/:teamId', authorize('teams.manage'), async (req, res) => Team.findById(req.params.teamId));",
+    // A catalogue permission no role holds scoped.
+    "const PageContent = require('../../models/PageContent'); router.put('/:pageId', authorize('page_content.manage'), changesSitePages, async (req, res) => PageContent.findOne({}));",
+    // A write in the same file that does not touch the catalogue.
+    "const TeamType = require('../models/TeamType'); const Team = require('../models/Team'); router.post('/teams', authorize('teams.create'), async (req, res) => Team.create(req.body));",
+  ],
+  [
+    // routes/teamTypes.js before the fix
+    ["const TeamType = require('../models/TeamType'); router.put('/:id', validateObjectId('id'), authenticateToken, authorize('teams.manage'), async (req, res) => { const teamType = await TeamType.findById(req.params.id); });", 1],
+    ["const TeamType = require('../models/TeamType'); router.delete('/:id', authenticateToken, authorize('teams.manage'), async (req, res) => { await TeamType.findByIdAndDelete(req.params.id); });", 1],
+    ["const serviceTypeService = require('../services/serviceTypeService'); router.post('/', authorize('services.manage'), asyncHandler(async (req, res) => serviceTypeService.create(req.body)));", 1],
+  ]
+);
