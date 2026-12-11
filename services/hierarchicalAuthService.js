@@ -23,6 +23,32 @@ const ENTITY_BY_LEVEL = {
 // satisfies any other write — a role granting 'services.manage:own' can update.
 const WRITE_ACTIONS = new Set(['create', 'update', 'delete', 'manage']);
 
+// Level-based permissions added to a role's own list (authorize(), via
+// resolveOrgLevelPermissions). Level 0 used to be '*', which made every
+// union_admin a super admin in authorize(): it renamed, deleted and created under
+// other unions and created roles with ["*"]. Level 0 now gets the conference set,
+// scoped to its subtree like every other level; the routes enforce the subtree.
+const IMPLICIT_PERMISSIONS_BY_LEVEL = {
+  0: [
+    'organizations.view:subordinate',
+    'organizations.create:subordinate',
+    'teams.view:subordinate',
+    'services.view:subordinate',
+    // The user form lists the roles it can assign (GET /api/roles?isSystemRole=true).
+    // Union admins had this through '*'; reading the role list changes nothing.
+    'roles.read',
+  ],
+  1: [
+    'organizations.view:subordinate',
+    'organizations.create:subordinate',
+    'teams.view:subordinate',
+    'services.view:subordinate',
+  ],
+  2: ['teams.view:own', 'teams.create:own', 'services.view:subordinate', 'users.invite:own'],
+  3: ['services.view:own', 'services.create:own', 'users.view:own'],
+  4: ['services.view:own'],
+};
+
 /**
  * Hierarchical Authorization Service
  * Enforces strict hierarchical permissions: Super Admin → Regions/Conferences → Churches → Teams → Services
@@ -61,7 +87,7 @@ class HierarchicalAuthorizationService {
       let roleObj = role;
       if (typeof role === 'string') {
         roleObj = await Role.findById(role);
-      } else if (!role.hierarchyLevel && role._id) {
+      } else if (role.hierarchyLevel === undefined && role._id) {
         roleObj = await Role.findById(role._id);
       }
 
@@ -267,12 +293,13 @@ class HierarchicalAuthorizationService {
    */
   async canUserManageEntity(user, targetEntityPath, action = 'manage') {
     try {
-      // 1. Get user's highest role level
-      const userLevel = await this.getUserHighestLevel(user);
-
-      if (userLevel === 0) {
-        return true; // Super admin can manage everything
+      // Level 0 is not super admin: union_admin sits there too, and is bound to
+      // its own union by the subtree check below.
+      if (authorizationService.isSuperAdmin(user)) {
+        return true;
       }
+
+      const userLevel = await this.getUserHighestLevel(user);
 
       const assignment = await this.getUserHighestAssignment(user);
       const userPath = assignment?.path ?? (await this.getUserHierarchyPath(user));
@@ -366,11 +393,11 @@ class HierarchicalAuthorizationService {
    */
   async canUserActOnChildLevel(user, parentEntityPath, childLevel, action) {
     try {
-      const userLevel = await this.getUserHighestLevel(user);
-
-      if (userLevel === 0) {
-        return true; // Super admin can act anywhere
+      if (authorizationService.isSuperAdmin(user)) {
+        return true;
       }
+
+      const userLevel = await this.getUserHighestLevel(user);
 
       const assignment = await this.getUserHighestAssignment(user);
       const userPath = assignment?.path ?? (await this.getUserHierarchyPath(user));
@@ -443,14 +470,11 @@ class HierarchicalAuthorizationService {
    */
   async getAccessibleEntities(user, entityType) {
     try {
-      const userLevel = await this.getUserHighestLevel(user);
-      const userPath = await this.getUserHierarchyPath(user);
-
-      // Super admin sees everything
-      if (userLevel === 0) {
+      if (authorizationService.isSuperAdmin(user)) {
         return await this.getAllEntities(entityType);
       }
 
+      const userPath = await this.getUserHierarchyPath(user);
       if (!userPath) {
         return [];
       }
@@ -696,46 +720,13 @@ class HierarchicalAuthorizationService {
   }
 
   /**
-   * Get implicit permissions based on hierarchy level
+   * Permissions a role gets for the level it sits at, on top of its own list.
+   * Super admin is not a level: authorize() grants it '*' before asking.
    * @param {Number} level - Hierarchy level
    * @returns {Array} - Implicit permissions
    */
   getImplicitPermissions(level) {
-    const implicitPerms = [];
-
-    switch (level) {
-      case 0: // Super Admin
-        implicitPerms.push('*');
-        break;
-      case 1: // Conference
-        implicitPerms.push(
-          'organizations.view:subordinate',
-          'organizations.create:subordinate',
-          'teams.view:subordinate',
-          'services.view:subordinate'
-        );
-        break;
-      case 2: // Church
-        implicitPerms.push(
-          'teams.view:own',
-          'teams.create:own',
-          'services.view:subordinate',
-          'users.invite:own'
-        );
-        break;
-      case 3: // Team
-        implicitPerms.push(
-          'services.view:own',
-          'services.create:own',
-          'users.view:own'
-        );
-        break;
-      case 4: // Service
-        implicitPerms.push('services.view:own');
-        break;
-    }
-
-    return implicitPerms;
+    return [...(IMPLICIT_PERMISSIONS_BY_LEVEL[level] || [])];
   }
 
   /**
@@ -747,12 +738,11 @@ class HierarchicalAuthorizationService {
     if (!user) return [];
 
     const managedLevels = new Set();
-    const userLevel = await this.getUserHighestLevel(user);
-
-    // Super admin manages all levels
-    if (userLevel === 0) {
+    if (authorizationService.isSuperAdmin(user)) {
       return [0, 1, 2, 3, 4];
     }
+
+    const userLevel = await this.getUserHighestLevel(user);
 
     // Get all assignments
     const allAssignments = authorizationService.liveOrgAssignments(user);

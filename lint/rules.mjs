@@ -319,7 +319,7 @@ const isZero = (node) => node?.type === 'Literal' && node.value === 0;
 const superAdminViaService = {
   meta: {
     type: 'problem',
-    docs: doc('pending (claude/one-super-admin-check)', 'Decide super admin with authorizationService.isSuperAdmin(user).'),
+    docs: doc('pending (claude/one-super-admin-check), pending (fix/auth-hierarchy-scope)', 'Decide super admin with authorizationService.isSuperAdmin(user).'),
     messages: {
       flag: 'The isSuperAdmin flag misses super admins by role assignment. Use authorizationService.isSuperAdmin(user). (Only routes/superAdmin.js, which grants and revokes the flag, uses hasSuperAdminFlag.)',
       roleName: "Comparing with 'super_admin' misses the isSuperAdmin flag (or, on a Role, use authorizationService.isSuperAdminRole(role)). Use authorizationService.isSuperAdmin(user).",
@@ -349,6 +349,12 @@ const superAdminViaService = {
       },
       SwitchCase(node) {
         if (stringValue(node.test) === SUPER_ADMIN) context.report({ node, messageId: 'roleName' });
+        // getImplicitPermissions: switch (level) { case 0: '*' } gave union admins '*'.
+        if (isZero(node.test) && isLevel(node.parent.discriminant)) context.report({ node, messageId: 'levelZero' });
+      },
+      // !userLevel is true for level 0, union_admin included.
+      UnaryExpression(node) {
+        if (node.operator === '!' && isLevel(node.argument)) context.report({ node, messageId: 'levelZero' });
       },
       BinaryExpression(node) {
         if (['==', '===', '!=', '!=='].includes(node.operator)) {

@@ -146,6 +146,9 @@ run(
     'const isSystem = role.isSystem || authorizationService.isSuperAdminRole(role);',
     // Levels other than 0, and a 0 that is not a level.
     'if (userLevel > requiredLevel) return; if (count === 0) return;',
+    'switch (level) { case 1: break; } switch (count) { case 0: break; } if (!count) {}',
+    // A per-level table and an explicit missing-level test.
+    'const perms = IMPLICIT_PERMISSIONS_BY_LEVEL[level]; if (role.hierarchyLevel === undefined) {}',
   ],
   [
     // routes/superAdmin.js, routes/media.js, middleware/auth.js before the fix
@@ -174,6 +177,11 @@ run(
     ['if (hierarchyLevel === 0) { permissions = ["*"]; }', 1],
     ['async function gate(req, next) { if (await hierarchicalAuthService.getUserHighestLevel(req.user) === 0) next(); }', 1],
     ['if (level > 0 && userPath) query.hierarchyPath = userPath;', 1],
+    // services/hierarchicalAuthService.js getImplicitPermissions before the fix: the
+    // suppressed `userLevel === 0` hits were found, this one was not.
+    ["switch (level) { case 0: perms.push('*'); break; case 1: break; }", 1],
+    ['if (!userLevel) return next();', 1],
+    ['if (!role.hierarchyLevel && role._id) {}', 1],
   ]
 );
 
