@@ -27,20 +27,22 @@ The Adventist Community Services API. Express and Mongoose, plain CommonJS JavaS
 
 `npm run guards` runs every static check below. CI runs the same command on every PR.
 
-| Rule                                                                                                                          | Enforced by                                                             |
-| ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Each fixed bug stays fixed (register: `lint/BUG-RULES.md`)                                                                    | `npm run lint`                                                          |
-| An undefined name is an error, not a warning                                                                                  | `no-undef`                                                              |
-| Nothing reads the removed User `organizations` field. Use `authorizationService.isSuperAdmin(user)` and the assignment arrays | `acs/no-user-organizations`                                             |
-| Tell an id from a name with `isObjectIdHex` (`utils/objectId.js`), never `ObjectId.isValid`                                   | `acs/no-objectid-isvalid`                                               |
-| A route that reads `req.userPermissions` runs `authorize()` first                                                             | `acs/authorize-before-user-permissions`                                 |
-| Express error handlers take `(err, req, res, next)`                                                                           | `acs/error-handler-has-four-params`                                     |
-| `select()` and `populate()` name paths that are in the model schema                                                           | `acs/mongoose-paths`                                                    |
-| `.gitignore` never hides tests                                                                                                | `checks.mjs tests-tracked`                                              |
-| The next merge never cancels a running deploy                                                                                 | `checks.mjs deploy-never-cancels`                                       |
-| Workflows that can run on morpheus hold no secrets, deploy environment or write access                                        | `checks.mjs ci-runner-safe`                                             |
-| Every rule and check fails on its bug                                                                                         | `npm run test:guards`                                                   |
-| Prettier formatting                                                                                                           | Nothing yet. `format:check` fails on old files, see `lint/BUG-RULES.md` |
+| Rule                                                                                                                                             | Enforced by                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| Each fixed bug stays fixed (register: `lint/BUG-RULES.md`)                                                                                       | `npm run lint`                                                          |
+| An undefined name is an error, not a warning                                                                                                     | `no-undef`                                                              |
+| Nothing reads the removed User `organizations` field. Use `authorizationService.isSuperAdmin(user)` and the assignment arrays                    | `acs/no-user-organizations`                                             |
+| Tell an id from a name with `isObjectIdHex` (`utils/objectId.js`), never `ObjectId.isValid`                                                      | `acs/no-objectid-isvalid`                                               |
+| A route that reads `req.userPermissions` runs `authorize()` first                                                                                | `acs/authorize-before-user-permissions`                                 |
+| Express error handlers take `(err, req, res, next)`                                                                                              | `acs/error-handler-has-four-params`                                     |
+| `select()` and `populate()` name paths that are in the model schema                                                                              | `acs/mongoose-paths`                                                    |
+| Decide super admin with `authorizationService.isSuperAdmin(user)`, never the flag, a role name or hierarchy level 0 (union_admin is level 0 too) | `acs/super-admin-via-service`, `superAdminGate.test.js`                 |
+| Sign-in and the super-admin gate (`authenticateToken`, `requireSuperAdmin`, `validateOrganizationContext`) live in `middleware/auth.js` only     | `acs/auth-middleware-from-auth-js`, `appLoads.test.js`                  |
+| `.gitignore` never hides tests                                                                                                                   | `checks.mjs tests-tracked`                                              |
+| The next merge never cancels a running deploy                                                                                                    | `checks.mjs deploy-never-cancels`                                       |
+| Workflows that can run on morpheus hold no secrets, deploy environment or write access                                                           | `checks.mjs ci-runner-safe`                                             |
+| Every rule and check fails on its bug                                                                                                            | `npm run test:guards`                                                   |
+| Prettier formatting                                                                                                                              | Nothing yet. `format:check` fails on old files, see `lint/BUG-RULES.md` |
 
 ## CI
 

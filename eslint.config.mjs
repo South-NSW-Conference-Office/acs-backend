@@ -30,4 +30,13 @@ export default [
     },
   },
   { files: ['lint/checks.mjs'], rules: { 'no-console': 'off' } },
+  // The one place that reads the super-admin flag and role.
+  { files: ['services/authorizationService.js'], rules: { 'acs/super-admin-via-service': 'off' } },
+  // The one home of sign-in and the super-admin gate.
+  { files: ['middleware/auth.js', 'services/authorizationService.js'], rules: { 'acs/auth-middleware-from-auth-js': 'off' } },
+  // Tests build fixtures and stub the sign-in middleware in jest.mock factories.
+  {
+    files: ['__tests__/**'],
+    rules: { 'acs/auth-middleware-from-auth-js': 'off', 'acs/super-admin-via-service': 'off' },
+  },
 ];

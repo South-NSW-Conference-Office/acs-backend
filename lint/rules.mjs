@@ -260,6 +260,168 @@ const mongoosePaths = {
   },
 };
 
+// Super admin was decided four ways: the isSuperAdmin flag alone, a super_admin role
+// name, hierarchy level 0 (which union_admin shares) and authorizationService. Each
+// gave a different answer for the same person.
+const SUPER_ADMIN = 'super_admin';
+const FLAG = 'isSuperAdmin';
+
+const keyName = (node) => (node?.type === 'Identifier' ? node.name : stringValue(node));
+const memberName = (member) => (member.computed ? stringValue(member.property) : member.property.name);
+
+const isWrite = (node) =>
+  (node.parent.type === 'AssignmentExpression' && node.parent.left === node && node.parent.operator === '=') ||
+  (node.parent.type === 'UnaryExpression' && node.parent.operator === 'delete');
+
+const isServiceCall = (node) =>
+  node.parent.type === 'CallExpression' &&
+  node.parent.callee === node &&
+  (node.object.type === 'ThisExpression' || (node.object.type === 'Identifier' && node.object.name === 'authorizationService'));
+
+const LEVEL_NAME = /level$/i;
+const unwrap = (node) => (node?.type === 'ChainExpression' ? node.expression : node);
+const isLevel = (node) => {
+  const n = unwrap(node?.type === 'AwaitExpression' ? node.argument : node);
+  if (n?.type === 'Identifier') return LEVEL_NAME.test(n.name);
+  if (n?.type === 'MemberExpression') return LEVEL_NAME.test(memberName(n) ?? '');
+  if (n?.type === 'CallExpression') return calleeName(n) === 'getUserHighestLevel';
+  return false;
+};
+const isZero = (node) => node?.type === 'Literal' && node.value === 0;
+
+const superAdminViaService = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (claude/one-super-admin-check)', 'Decide super admin with authorizationService.isSuperAdmin(user).'),
+    messages: {
+      flag: 'The isSuperAdmin flag misses super admins by role assignment. Use authorizationService.isSuperAdmin(user). (Only routes/superAdmin.js, which grants and revokes the flag, uses hasSuperAdminFlag.)',
+      roleName: "Comparing with 'super_admin' misses the isSuperAdmin flag (or, on a Role, use authorizationService.isSuperAdminRole(role)). Use authorizationService.isSuperAdmin(user).",
+      levelZero: 'Hierarchy level 0 is super_admin and union_admin alike, so this lets union admins in. Use authorizationService.isSuperAdmin(user) for super admins, or compare hierarchy paths for "top of the hierarchy".',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      MemberExpression(node) {
+        if (memberName(node) !== FLAG || isWrite(node) || isServiceCall(node)) return;
+        context.report({ node, messageId: 'flag' });
+      },
+      // const { isSuperAdmin } = user, function params, nested and assignment patterns.
+      'ObjectPattern > Property'(node) {
+        if (keyName(node.key) === FLAG) context.report({ node, messageId: 'flag' });
+      },
+      // user.get('isSuperAdmin'), _.get(user, 'isSuperAdmin')
+      CallExpression(node) {
+        if (calleeName(node) === 'get' && node.arguments.some((arg) => stringValue(arg) === FLAG)) {
+          context.report({ node, messageId: 'flag' });
+        }
+        const listed = node.callee.type === 'MemberExpression' && node.callee.object.type === 'ArrayExpression' ? node.callee.object.elements : [];
+        if (calleeName(node) === 'includes' && [...node.arguments, ...listed].some((arg) => stringValue(arg) === SUPER_ADMIN)) {
+          context.report({ node, messageId: 'roleName' });
+        }
+      },
+      SwitchCase(node) {
+        if (stringValue(node.test) === SUPER_ADMIN) context.report({ node, messageId: 'roleName' });
+      },
+      BinaryExpression(node) {
+        if (['==', '===', '!=', '!=='].includes(node.operator)) {
+          if (stringValue(node.left) === SUPER_ADMIN || stringValue(node.right) === SUPER_ADMIN) {
+            context.report({ node, messageId: 'roleName' });
+            return;
+          }
+        }
+        if (['==', '===', '!=', '!==', '<', '<=', '>', '>='].includes(node.operator)) {
+          if ((isZero(node.left) && isLevel(node.right)) || (isZero(node.right) && isLevel(node.left))) {
+            context.report({ node, messageId: 'levelZero' });
+          }
+        }
+      },
+    };
+  },
+};
+
+// middleware/hierarchicalAuth.js and routes/superAdmin.js carried their own
+// authenticateToken / requireSuperAdmin / validateOrganizationContext. The copies
+// drifted: one requireSuperAdmin let union admins in, two refused super admins by role.
+const ONE_OWNER = new Set(['authenticateToken', 'requireSuperAdmin', 'validateOrganizationContext']);
+// requireSuperAdminRole, ensureSuperAdmin, checkSuperAdmin, isSuperAdmin, superAdminOnly...
+const GATE_NAME = /^((require|ensure|check|verify|assert|is|has|only)_?)?super_?admin(_?(only|role|access|gate|required))?$/i;
+const isGateName = (name) => typeof name === 'string' && (ONE_OWNER.has(name) || GATE_NAME.test(name));
+
+const requireSource = (node) =>
+  node?.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'require'
+    ? stringValue(node.arguments[0])
+    : null;
+
+const authMiddlewareFromAuthJs = {
+  meta: {
+    type: 'problem',
+    docs: doc('bd60bc8, pending (claude/one-super-admin-check)', 'Sign-in and the super-admin gate come from middleware/auth.js only.'),
+    messages: {
+      copy: "'{{name}}' is another sign-in or super-admin gate. Use authenticateToken / requireSuperAdmin from middleware/auth.js, or authorizationService.isSuperAdmin(user).",
+      import: "Import '{{name}}' from middleware/auth.js, its only home.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const filename = context.filename ?? context.getFilename();
+    const isAuthModule = (source) => {
+      if (source.startsWith('.')) {
+        const resolved = path.resolve(path.dirname(filename), source).replace(/\\/g, '/');
+        return /\/middleware\/auth(\.js)?$/.test(resolved);
+      }
+      return /(^|\/)middleware\/auth(\.js)?$/.test(source);
+    };
+    const otherModules = new Set(); // identifiers bound to require() of another module
+    const copy = (node, name) => context.report({ node, messageId: 'copy', data: { name } });
+    const wrongImport = (node, name) => context.report({ node, messageId: 'import', data: { name } });
+    const fromOtherModule = (object) =>
+      (object.type === 'Identifier' && otherModules.has(object.name)) ||
+      (requireSource(object) !== null && !isAuthModule(requireSource(object)));
+    return {
+      FunctionDeclaration(node) {
+        if (isGateName(node.id?.name)) copy(node.id, node.id.name);
+      },
+      FunctionExpression(node) {
+        if (isGateName(node.id?.name)) copy(node.id, node.id.name);
+      },
+      VariableDeclarator(node) {
+        const source = requireSource(node.init);
+        if (node.id.type === 'Identifier') {
+          if (source !== null && !isAuthModule(source)) otherModules.add(node.id.name);
+          if (isFunction(node.init) && isGateName(node.id.name)) copy(node.id, node.id.name);
+          return;
+        }
+        if (node.id.type !== 'ObjectPattern' || source === null || isAuthModule(source)) return;
+        for (const prop of node.id.properties) {
+          const name = keyName(prop.key);
+          if (ONE_OWNER.has(name)) wrongImport(prop, name);
+        }
+      },
+      // exports.requireSuperAdmin = (req, res, next) => ...
+      AssignmentExpression(node) {
+        if (node.left.type === 'MemberExpression' && isFunction(node.right) && isGateName(memberName(node.left))) {
+          copy(node.left, memberName(node.left));
+        }
+      },
+      // module.exports = { authenticateToken: (req, res, next) => ... }, class methods
+      Property(node) {
+        if (node.parent.type === 'ObjectExpression' && isFunction(node.value) && isGateName(keyName(node.key))) {
+          copy(node.key, keyName(node.key));
+        }
+      },
+      MethodDefinition(node) {
+        if (isGateName(keyName(node.key))) copy(node.key, keyName(node.key));
+      },
+      // hierarchicalAuth.requireSuperAdmin, require('../middleware/hierarchicalAuth').authenticateToken
+      MemberExpression(node) {
+        const name = memberName(node);
+        if (ONE_OWNER.has(name) && fromOtherModule(node.object)) wrongImport(node, name);
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -268,6 +430,8 @@ export const plugin = {
     'authorize-before-user-permissions': authorizeBeforeUserPermissions,
     'error-handler-has-four-params': errorHandlerHasFourParams,
     'mongoose-paths': mongoosePaths,
+    'super-admin-via-service': superAdminViaService,
+    'auth-middleware-from-auth-js': authMiddlewareFromAuthJs,
   },
 };
 

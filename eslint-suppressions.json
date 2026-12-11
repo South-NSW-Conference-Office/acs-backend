@@ -101,7 +101,12 @@
   },
   "routes/users.js": {
     "acs/no-user-organizations": {
-      "count": 3
+      "count": 1
+    }
+  },
+  "services/hierarchicalAuthService.js": {
+    "acs/super-admin-via-service": {
+      "count": 6
     }
   },
   "services/serviceTypeService.js": {
@@ -117,6 +122,11 @@
   "services/userService.js": {
     "acs/no-user-organizations": {
       "count": 1
+    }
+  },
+  "utils/secureQueryBuilder.js": {
+    "acs/super-admin-via-service": {
+      "count": 3
     }
   },
   "working-server.js": {
