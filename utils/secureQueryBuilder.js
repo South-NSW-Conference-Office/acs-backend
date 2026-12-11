@@ -13,7 +13,9 @@ function escapeRegex(str) {
  */
 class SecureQueryBuilder {
   /**
-   * Build a secure query for user data
+   * The query for the users `user` may list: exactly those
+   * authorizationService.canActOnUser(user, them, 'read') allows, so the list
+   * never shows someone GET /api/users/:id refuses.
    * @param {Object} user - User making the request
    * @param {Object} baseQuery - Initial query parameters
    * @param {Object} options - Additional options
@@ -35,50 +37,47 @@ class SecureQueryBuilder {
       conditions.push({ _id: user._id });
     }
 
-    // Scope to the churches within the caller's hierarchy. Without this the
-    // only condition was own-data, so any list built with
-    // includeOwnData: false (routes/users.js user list) fell through to
-    // { _id: null } and returned zero rows for every non-super-admin -
-    // regardless of how much hierarchy they legitimately administer.
+    // Candidates: anyone with a role in the caller's unions, conferences,
+    // churches or teams. Without this the only condition was own-data, so any
+    // list built with includeOwnData: false (routes/users.js user list) fell
+    // through to { _id: null } and returned zero rows for every non-super-admin.
     try {
-      const accessibleChurches =
-        await hierarchicalAuthService.getAccessibleEntities(user, 'church');
-
-      if (accessibleChurches && accessibleChurches.length > 0) {
-        const churchIds = accessibleChurches.map((church) => church._id);
-        const accessibleTeams = await Team.find({
-          churchId: { $in: churchIds },
-          isActive: true,
-        }).select('_id');
-
-        conditions.push({ 'churchAssignments.church': { $in: churchIds } });
-
-        if (accessibleTeams.length > 0) {
-          conditions.push({
-            'teamAssignments.teamId': {
-              $in: accessibleTeams.map((team) => team._id),
-            },
-          });
-        }
-      }
+      const ids = (entities) => entities.map((entity) => entity._id);
+      const [unions, conferences, churches] = await Promise.all(
+        ['union', 'conference', 'church'].map((type) =>
+          hierarchicalAuthService.getAccessibleEntities(user, type)
+        )
+      );
+      const teams = await Team.find({
+        churchId: { $in: ids(churches) },
+        isActive: true,
+      }).select('_id');
+      conditions.push(
+        { 'unionAssignments.union': { $in: ids(unions) } },
+        { 'conferenceAssignments.conference': { $in: ids(conferences) } },
+        { 'churchAssignments.church': { $in: ids(churches) } },
+        { 'teamAssignments.teamId': { $in: ids(teams) } },
+        { unassignedBy: user._id }
+      );
     } catch (error) {
       // Fall through to the restrictive conditions below rather than widening
       // access if the hierarchy lookup fails.
     }
 
-    // Combine with base query
     if (conditions.length === 0) {
       return { _id: null }; // No access conditions met
     }
 
-    if (conditions.length === 1) {
-      return { ...baseQuery, ...conditions[0] };
-    }
-
-    return {
-      ...baseQuery,
-      $or: conditions,
-    };
+    // Of those, only the users GET /api/users/:id would show the caller. A
+    // role in the caller's church listed a super admin, another union's admin
+    // and the conference admin above, with all their roles.
+    const candidates = await authorizationService.findUsersForAuthority({
+      $and: [baseQuery, { $or: conditions }],
+    });
+    const readable = candidates.filter((candidate) =>
+      authorizationService.canActOnUser(user, candidate, 'read')
+    );
+    return { _id: { $in: readable.map((candidate) => candidate._id) } };
   }
 
   /**

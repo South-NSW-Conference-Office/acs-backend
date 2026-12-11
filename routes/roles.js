@@ -2,8 +2,29 @@ const express = require('express');
 const { body, validationResult, query } = require('express-validator');
 const Role = require('../models/Role');
 const { authenticateToken, authorize } = require('../middleware/auth');
+const authorizationService = require('../services/authorizationService');
 
 const router = express.Router();
+
+// Whether `user` was given `role` anywhere, live or not: a switched-off or
+// expired grant can come back, so its holder may not edit it either.
+const holdsRole = (user, role) =>
+  ['unionAssignments', 'conferenceAssignments', 'churchAssignments'].some((list) =>
+    (user[list] || []).some((a) => String(a.role?._id ?? a.role) === String(role._id))
+  );
+
+// A 403 body when `user` may not write `permissions` into a role: nobody gives
+// a permission they lack, so a role manager cannot raise anyone above
+// themselves, and only a super admin writes '*'.
+function refuseMissing(user, permissions) {
+  const missing = authorizationService.missingPermissions(user, permissions);
+  return missing.length === 0
+    ? null
+    : {
+        success: false,
+        message: `You cannot give permissions you do not hold: ${missing.join(', ')}`,
+      };
+}
 
 // Apply authentication to all routes
 router.use(authenticateToken);
@@ -217,6 +238,9 @@ router.post(
       const { name, displayName, level, permissions, description, isSystem } =
         req.body;
 
+      const refusal = refuseMissing(req.user, permissions || []);
+      if (refusal) return res.status(403).json(refusal);
+
       // Check for duplicate role name
       const existingRole = await Role.findOne({ name: name.toLowerCase() });
       if (existingRole) {
@@ -308,40 +332,28 @@ router.put(
         });
       }
 
-      // Allow super admins to modify system roles with restrictions
-      if (role.isSystem) {
-        const { user } = req;
-        const isSuperAdmin =
-          user.permissions?.includes('*') || user.permissions?.includes('all');
-
-        if (!isSuperAdmin) {
-          // Non-super admins can only modify isActive
-          if (Object.keys(updates).some((key) => key !== 'isActive')) {
-            return res.status(403).json({
-              success: false,
-              message: 'System roles cannot be modified by non-super admins',
-              error: 'Insufficient privileges to modify system role',
-            });
-          }
-        } else {
-          // Super admins can modify system roles, but prevent certain critical changes
-          const restrictedFields = ['isSystem']; // Prevent toggling system status
-          if (
-            Object.keys(updates).some((key) => restrictedFields.includes(key))
-          ) {
-            return res.status(403).json({
-              success: false,
-              message: 'Cannot modify system role status',
-              error: 'The isSystem property cannot be changed',
-            });
-          }
-
-          // Log system role modification
-          // System role modified by super admin
-
-          // Add warning header for system role modifications
-          res.set('X-System-Role-Warning', 'true');
+      // Only a super admin changes a system role, switching it off included:
+      // that cuts off everyone who holds it. This read user.permissions, which
+      // users do not have, so it let anyone with roles.update switch one off and
+      // refused super admins everything else.
+      if (!authorizationService.isSuperAdmin(req.user)) {
+        if (role.isSystem) {
+          return res.status(403).json({
+            success: false,
+            message: 'System roles cannot be modified by non-super admins',
+            error: 'Insufficient privileges to modify system role',
+          });
         }
+        if (holdsRole(req.user, role)) {
+          return res.status(403).json({
+            success: false,
+            message: 'You cannot change a role you hold',
+          });
+        }
+        const refusal = refuseMissing(req.user, updates.permissions ?? role.permissions ?? []);
+        if (refusal) return res.status(403).json(refusal);
+      } else if (role.isSystem) {
+        res.set('X-System-Role-Warning', 'true');
       }
 
       // Check for duplicate role name if name is being updated
@@ -390,11 +402,7 @@ router.delete('/:id', authorize('roles.delete'), async (req, res) => {
 
     // Allow only super admins to delete system roles
     if (role.isSystem) {
-      const { user } = req;
-      const isSuperAdmin =
-        user.permissions?.includes('*') || user.permissions?.includes('all');
-
-      if (!isSuperAdmin) {
+      if (!authorizationService.isSuperAdmin(req.user)) {
         return res.status(403).json({
           success: false,
           message: 'System roles cannot be deleted by non-super admins',

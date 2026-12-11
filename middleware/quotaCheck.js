@@ -1,6 +1,12 @@
 const Role = require('../models/Role');
+const Union = require('../models/Union');
+const Conference = require('../models/Conference');
+const Church = require('../models/Church');
+const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const logger = require('../services/loggerService');
 const { isObjectIdHex } = require('../utils/objectId');
+
+const ORGANIZATIONS = { union: Union, conference: Conference, church: Church };
 
 /**
  * Look a role up by either its ObjectId or its name.
@@ -34,15 +40,14 @@ const checkRoleQuota = async (req, res, next) => {
     // Extract role and entity info from request
     const roleId = req.body.roleId || req.body.role;
 
-    // Support both new format (entityId/entityType) and legacy format (organizationId)
+    // Support both new format (entityId/entityType) and legacy format
+    // (organizationId). Never the X-Organization-Id header: the caller sets it.
     const entityId =
       req.body.entityId ||
       req.body.conferenceId ||
       req.body.unionId ||
       req.body.churchId ||
-      req.body.organizationId ||
-      req.organizationId ||
-      req.headers['x-organization-id'];
+      req.body.organizationId;
 
     const entityType = req.body.entityType || 'church'; // Default to 'church' for backward compatibility
 
@@ -185,16 +190,34 @@ const checkBulkQuota = async (req, res, next) => {
 };
 
 /**
- * Get quota status for all roles
+ * Get quota status for all roles: system-wide limits, or those at the union,
+ * conference or church named by ?organizationId=, which must be in the caller's
+ * branch. It used to take the organization from the query or the
+ * X-Organization-Id header, unchecked, so a church admin counted the admins of
+ * another union's church.
  */
 const getQuotaStatus = async (req, res) => {
   try {
-    const organizationId =
-      req.query.organizationId ||
-      req.organizationId ||
-      req.headers['x-organization-id'];
+    const { organizationId } = req.query;
+    let entity = null;
+    let entityType;
+    if (organizationId) {
+      if (!isObjectIdHex(organizationId)) {
+        return res.status(400).json({ success: false, message: 'Invalid organizationId' });
+      }
+      for (const [type, Model] of Object.entries(ORGANIZATIONS)) {
+        entity = await Model.findById(organizationId);
+        if (entity) {
+          entityType = type;
+          break;
+        }
+      }
+      if (!entity || !(await hierarchicalAuthService.isInUserBranch(req.user, entity.hierarchyPath))) {
+        return res.status(403).json({ success: false, message: 'That organization is outside your branch' });
+      }
+    }
 
-    const quotaStatuses = await Role.getQuotaStatus(organizationId);
+    const quotaStatuses = await Role.getQuotaStatus(entity?._id ?? null, entityType);
 
     // Calculate overall system health
     const systemHealth = {

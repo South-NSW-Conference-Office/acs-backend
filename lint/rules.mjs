@@ -72,6 +72,30 @@ const noUserOrganizations = {
   },
 };
 
+// routes/roles.js decided "super admin" from user.permissions?.includes('*'). Users
+// have no permissions field, so the check was always false: any roles.update
+// holder could switch off a system role, and super admins could edit nothing
+// else on one. routes/permissions.js hid the system permissions the same way.
+const noUserPermissions = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-roles)', 'Users have no permissions field.'),
+    messages: {
+      read: "Users have no `permissions` field, so this is always undefined. Use authorizationService.isSuperAdmin(user) for super admins, and req.userPermissions (set by authorize()) for the caller's permissions.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      MemberExpression(node) {
+        if (propertyName(node) === 'permissions' && looksLikeUser(node.object)) {
+          context.report({ node, messageId: 'read' });
+        }
+      },
+    };
+  },
+};
+
 const noObjectIdIsValid = {
   meta: {
     type: 'problem',
@@ -487,6 +511,37 @@ const superAdminViaService = {
   },
 };
 
+// Hierarchy level 0 is union, and 0 is falsy. `levelMap[this.level] || 2` stored
+// every custom union role at level 2 (church), so conference admins could give it;
+// `creationLevels[type] || 4` and `role.hierarchyLevel || 4` made the same mistake
+// before. A level, or a lookup that yields one, is defaulted with ??.
+const yieldsLevel = (node) => {
+  const n = unwrap(node);
+  if (isLevel(n)) return true;
+  return n?.type === 'MemberExpression' && n.computed && (isLevel(n.property) || /levels?(map)?$/i.test(n.object.name ?? ''));
+};
+
+const levelDefaultNullish = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-roles)', 'Default a hierarchy level with ??, not ||.'),
+    messages: {
+      or: 'Hierarchy level 0 (union) is falsy, so `||` turns it into {{fallback}}. Use `??`.',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      LogicalExpression(node) {
+        if (node.operator !== '||' || !yieldsLevel(node.left)) return;
+        if (node.right.type === 'Literal' && typeof node.right.value === 'number') {
+          context.report({ node, messageId: 'or', data: { fallback: String(node.right.value) } });
+        }
+      },
+    };
+  },
+};
+
 // middleware/hierarchicalAuth.js and routes/superAdmin.js carried their own
 // authenticateToken / requireSuperAdmin / validateOrganizationContext. The copies
 // drifted: one requireSuperAdmin let union admins in, two refused super admins by role.
@@ -685,6 +740,211 @@ const noContextHeader = {
   },
 };
 
+// A record lets go of an image with storageService.releaseImage(key, recordId),
+// which deletes only what that record uploaded and the media library does not
+// hold. Removing a gallery entry called deleteImage on whatever key the entry
+// named, once another union's photo planted through the request body, and
+// removing a team banner called deleteImage(key, true), which deleted the bytes
+// and the MediaFile row of another union's library file. Only the media
+// library's own routes delete a library file outright.
+const OUTRIGHT_DELETES = new Set(['deleteImage', 'deleteImages', 'deleteFile']);
+
+const releaseOwnedImages = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-services-media)', 'A record releases an image with releaseImage(key, recordId), never deletes it outright.'),
+    messages: {
+      outright:
+        "{{name}} deletes any key it is given: another union's photo, or a media library file and its row. A record lets go of an image with storageService.releaseImage(key, record._id).",
+      owner:
+        'releaseImage needs the id of the record that held the key, so it deletes only what that record uploaded: releaseImage(key, record._id).',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (node.callee.type !== 'MemberExpression') return;
+        const name = calleeName(node);
+        if (OUTRIGHT_DELETES.has(name)) context.report({ node, messageId: 'outright', data: { name } });
+        else if (name === 'releaseImage' && node.arguments.length < 2) context.report({ node, messageId: 'owner' });
+      },
+    };
+  },
+};
+
+// A media file named in the request goes on a record only if the caller may use
+// it: findUsableMedia(req.user, id) (services/mediaAccess.js). PUT
+// /api/teams/:teamId/banner/media, the team profile photo, church, conference and
+// admin service banner routes loaded any id the body named, so a team leader put
+// another union's library file on their own team, and removing the banner then
+// deleted it.
+const REQUEST_PARTS = new Set(['body', 'params', 'query']);
+const isRequestPart = (node) =>
+  node?.type === 'MemberExpression' &&
+  REQUEST_PARTS.has(propertyName(node)) &&
+  node.object.type === 'Identifier' &&
+  /^req(uest)?$/.test(node.object.name);
+
+const mediaUsableByCaller = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-services-media)', 'Load a media file named in the request with findUsableMedia.'),
+    messages: {
+      any: "This loads any media file the request names, another union's included. Load it with findUsableMedia(req.user, id) from services/mediaAccess.js: the caller's own files, or any for a super admin.",
+    },
+    schema: [],
+  },
+  create(context) {
+    // req.body / req.params / req.query, a member of one, an object holding one,
+    // or a name bound to any of those (destructuring included).
+    const fromRequest = (node, seen = new Set()) => {
+      if (!node) return false;
+      if (isRequestPart(node)) return true;
+      if (node.type === 'MemberExpression') return fromRequest(node.object, seen);
+      if (node.type === 'ObjectExpression') {
+        return node.properties.some((p) => p.type === 'Property' && fromRequest(p.value, seen));
+      }
+      if (node.type === 'Identifier' && !seen.has(node.name)) {
+        seen.add(node.name);
+        let scope = context.sourceCode.getScope(node);
+        while (scope) {
+          const variable = scope.set.get(node.name);
+          if (variable) {
+            return variable.defs.some((def) => def.node.type === 'VariableDeclarator' && fromRequest(def.node.init, seen));
+          }
+          scope = scope.upper;
+        }
+      }
+      return false;
+    };
+    return {
+      CallExpression(node) {
+        const callee = node.callee;
+        if (callee.type !== 'MemberExpression' || callee.object.type !== 'Identifier' || callee.object.name !== 'MediaFile') return;
+        if (!['findById', 'findOne', 'find'].includes(calleeName(node))) return;
+        if (fromRequest(node.arguments[0])) context.report({ node, messageId: 'any' });
+      },
+    };
+  },
+};
+
+// Team types, service types, permissions, site pages and testimonies are one
+// catalogue for every union: no union, conference or church on them. authorize()
+// drops the scope suffix, so authorize('teams.manage') let a conference admin's
+// 'teams.manage:subordinate' ("the teams below me") rename, switch off and delete
+// the team types every union uses. A catalogue has no branch to scope a grant to,
+// so its writes never stand on a branch-scoped permission.
+const CATALOGUE_MODULE = /(^|\/)(models\/(TeamType|ServiceType|PageContent|PageContentVersion|Permission|PermissionCategory|Testimony)|services\/serviceTypeService)(\.js)?$/;
+const BRANCH_RESOURCES = new Set(['unions', 'conferences', 'churches', 'teams', 'services', 'users', 'organizations']);
+const WRITE_VERBS = new Set(['post', 'put', 'patch', 'delete']);
+
+const catalogueWriteNotBranchScoped = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-shared-catalogues)', 'A write to a system-wide catalogue is not gated by a branch-scoped permission.'),
+    messages: {
+      scoped:
+        "authorize('{{permission}}') drops the scope, so '{{resource}}.<action>:subordinate' or ':own' passes, and {{catalogue}} has no union, conference or church to scope to. Gate this write with requireSuperAdmin.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const catalogues = new Set(); // identifiers bound to require() of a catalogue module
+    const writes = []; // router.post/put/patch/delete(...) calls, checked once every require is seen
+    const branchPermission = (arg) => {
+      if (arg.type !== 'CallExpression' || !/^authorize/.test(calleeName(arg) ?? '')) return null;
+      const permission = stringValue(arg.arguments[0]);
+      const resource = permission?.split('.')[0];
+      return resource && BRANCH_RESOURCES.has(resource) ? { permission, resource } : null;
+    };
+    return {
+      VariableDeclarator(node) {
+        const source = requireSource(node.init);
+        if (source !== null && CATALOGUE_MODULE.test(source) && node.id.type === 'Identifier') catalogues.add(node.id.name);
+      },
+      CallExpression(node) {
+        if (node.callee.type === 'MemberExpression' && WRITE_VERBS.has(calleeName(node))) writes.push(node);
+      },
+      'Program:exit'() {
+        if (catalogues.size === 0) return;
+        const uses = new RegExp(`\\b(${[...catalogues].join('|')})\\b`);
+        for (const call of writes) {
+          const gates = call.arguments.filter(branchPermission);
+          const catalogue = call.arguments
+            .filter((arg) => !gates.includes(arg))
+            .map((arg) => context.sourceCode.getText(arg).match(uses)?.[1])
+            .find(Boolean);
+          if (!catalogue) continue;
+          for (const gate of gates) context.report({ node: gate, messageId: 'scoped', data: { ...branchPermission(gate), catalogue } });
+        }
+      },
+    };
+  },
+};
+
+// --- team-row-needs-can-add-to-team ---
+
+// The team routes asked only whether the caller managed the team, never whether
+// they may put this user in it: a team leader made a super admin and other
+// unions' admins members, and a church admin adopted any role-less account by
+// adding it to a team. Flags a function that writes a team membership onto a
+// user (team.addMember, teamAssignments.push, $push/$addToSet of
+// teamAssignments) and never calls canAddToTeam. models/ holds the primitives.
+const ROW_PUSH = new Set(['$push', '$addToSet']);
+
+const teamRowNeedsCanAddToTeam = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-user-authority)', 'Whoever puts a user in a team checks they may add that user.'),
+    messages: {
+      unchecked:
+        "This puts a user in a team without asking authorizationService.canAddToTeam(caller, user, team). Managing the team is no say over the person: a team leader made a super admin and other unions' admins members.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const writes = new Map();
+    const checked = new Set();
+    const write = (node) => {
+      const fn = context.sourceCode.getAncestors(node).reverse().find(isFunction) ?? null;
+      if (!writes.has(fn)) writes.set(fn, []);
+      writes.get(fn).push(node);
+    };
+    return {
+      CallExpression(node) {
+        const name = calleeName(node);
+        if (name === 'canAddToTeam') {
+          for (const fn of context.sourceCode.getAncestors(node).filter(isFunction)) checked.add(fn);
+        } else if (name === 'addMember') {
+          write(node);
+        } else if (
+          name === 'push' &&
+          node.callee.type === 'MemberExpression' &&
+          node.callee.object.type === 'MemberExpression' &&
+          propertyName(node.callee.object) === 'teamAssignments'
+        ) {
+          write(node);
+        }
+      },
+      Property(node) {
+        if (
+          ROW_PUSH.has(keyName(node.key)) &&
+          node.value.type === 'ObjectExpression' &&
+          node.value.properties.some((p) => p.type === 'Property' && keyName(p.key) === 'teamAssignments')
+        ) {
+          write(node);
+        }
+      },
+      'Program:exit'() {
+        for (const [fn, nodes] of writes) {
+          if (!checked.has(fn)) for (const node of nodes) context.report({ node, messageId: 'unchecked' });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -700,6 +960,12 @@ export const plugin = {
     'org-assignments-via-service': orgAssignmentsViaService,
     'hierarchical-auth-reads-param': hierarchicalAuthReadsParam,
     'no-context-header': noContextHeader,
+    'level-default-nullish': levelDefaultNullish,
+    'no-user-permissions': noUserPermissions,
+    'release-owned-images': releaseOwnedImages,
+    'media-usable-by-caller': mediaUsableByCaller,
+    'catalogue-write-not-branch-scoped': catalogueWriteNotBranchScoped,
+    'team-row-needs-can-add-to-team': teamRowNeedsCanAddToTeam,
   },
 };
 

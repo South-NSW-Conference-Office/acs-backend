@@ -3,6 +3,7 @@ const router = express.Router();
 const Permission = require('../models/Permission');
 const PermissionCategory = require('../models/PermissionCategory');
 const { authenticateToken, authorize } = require('../middleware/auth');
+const authorizationService = require('../services/authorizationService');
 
 // All routes require authentication
 router.use(authenticateToken);
@@ -216,11 +217,9 @@ router.get('/available-for-role', authorize('roles.read'), async (req, res) => {
   try {
     const { roleLevel } = req.query;
 
-    // Check if current user is super admin (has wildcard permissions)
-    const isSuperAdmin =
-      req.user.permissions &&
-      (req.user.permissions.includes('*') ||
-        req.user.permissions.includes('all'));
+    // Users have no permissions field, so this read nothing and hid the system
+    // permissions from super admins too.
+    const isSuperAdmin = authorizationService.isSuperAdmin(req.user);
 
     // Get all permissions grouped
     const groupedPermissions = await Permission.getGroupedPermissions();

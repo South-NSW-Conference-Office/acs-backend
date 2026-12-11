@@ -49,8 +49,12 @@ describe('checkPermission and <resource>.manage', () => {
     ).toBe(false);
   });
 
+  it('takes no "*" as everything: authorize() lets super admins through before asking', () => {
+    expect(checkPermission(['*'], 'anything.at.all')).toBe(false);
+    expect(checkPermission(['all'], 'media.read')).toBe(false);
+  });
+
   it('still honours the behaviours that already worked', () => {
-    expect(checkPermission(['*'], 'anything.at.all')).toBe(true);
     expect(checkPermission(['media.read'], 'media.read')).toBe(true);
     expect(checkPermission(['media.*'], 'media.delete')).toBe(true);
     expect(checkPermission(['teams.create:own'], 'teams.create')).toBe(true);

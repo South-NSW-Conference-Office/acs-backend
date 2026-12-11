@@ -11,7 +11,6 @@ const {
   authorize,
   validateOrganizationContext,
 } = require('../middleware/auth');
-const { checkRoleQuota } = require('../middleware/quotaCheck');
 const authorizationService = require('../services/authorizationService');
 const secureQueryBuilder = require('../utils/secureQueryBuilder');
 const { AppError } = require('../middleware/errorHandler');
@@ -25,9 +24,35 @@ const router = express.Router();
 const PROFILE_FIELDS = ['name', 'phone', 'address', 'city', 'state', 'country'];
 const ACCOUNT_FIELDS = ['email', 'isActive', 'verified'];
 
+// Why `caller` may not give `role` at `entity`, a union, conference or church
+// (`kind`), or null. It must be a role they may give there
+// (authorizationService.canGrantRole), and the role's limit (Settings > Role
+// Limits) must have room. `userId` is who gets it, if they exist already. Both
+// routes that give a role ask this; the limit used to be checked only by
+// checkRoleQuota, which read a body field neither route gives roles by.
+async function refuseGrant(caller, role, entity, kind, userId = null) {
+  if (!authorizationService.canGrantRole(caller, role, entity)) {
+    return { status: 403, message: `You cannot give the role "${role.name}" there` };
+  }
+  if (!role.quotaLimits?.maxUsers) return null;
+
+  let quota;
+  try {
+    quota = await role.checkQuota(entity._id, kind, userId);
+  } catch (error) {
+    // A church-wide limit cannot be counted at a conference, for one.
+    return { status: 400, message: `The limit on "${role.name}" cannot be checked at a ${kind}: ${error.message}` };
+  }
+  if (quota.allowed) return null;
+  return {
+    status: 403,
+    message: `Role quota exceeded for ${role.displayName}`,
+    quota: { current: quota.current, max: quota.max, remaining: 0 },
+  };
+}
+
 // Why POST /api/users refuses the roles in its body, or null if it may give
-// them all: each must be a role the caller may give at that union, conference
-// or church (authorizationService.canGrantRole).
+// them all (refuseGrant, for each).
 async function refuseRolesBeyondCaller(caller, body) {
   for (const [list, key, Entity] of [
     ['unionAssignments', 'union', Union],
@@ -46,12 +71,8 @@ async function refuseRolesBeyondCaller(caller, body) {
       if (!role || !entity) {
         return { status: 400, message: `Unknown role or ${key} in ${list}` };
       }
-      if (!authorizationService.canGrantRole(caller, role, entity)) {
-        return {
-          status: 403,
-          message: `You cannot give the role "${role.name}" there`,
-        };
-      }
+      const refusal = await refuseGrant(caller, role, entity, key);
+      if (refusal) return refusal;
     }
   }
   return null;
@@ -552,11 +573,10 @@ router.post(
         });
       }
 
-      if (!authorizationService.canGrantRole(req.user, role, entity)) {
-        return res.status(403).json({
-          success: false,
-          message: `You cannot give the role "${role.name}" there`,
-        });
+      const refusal = await refuseGrant(req.user, role, entity, entityType, user._id);
+      if (refusal) {
+        const { status, ...body } = refusal;
+        return res.status(status).json({ success: false, ...body });
       }
 
       // Create the assignment
@@ -684,9 +704,14 @@ router.delete(
       }
 
       const [list, entity] = held;
+      // unassignedBy: if that was their last role, they stay this admin's (the
+      // panel's "move" sends this DELETE, then the POST of the new role).
       await User.updateOne(
         { _id: user._id },
-        { $pull: { [list]: { [entity]: organizationId } } }
+        {
+          $pull: { [list]: { [entity]: organizationId } },
+          $set: { unassignedBy: req.user._id },
+        }
       );
 
       res.json({ success: true, message: 'Role removed' });
@@ -707,7 +732,6 @@ router.delete(
 router.post(
   '/',
   authorize('users.create'),
-  checkRoleQuota, // Check role quota before creating user
   [
     body('name')
       .isString()
@@ -797,9 +821,8 @@ router.post(
 
       const refusal = await refuseRolesBeyondCaller(req.user, req.body);
       if (refusal) {
-        return res
-          .status(refusal.status)
-          .json({ success: false, message: refusal.message });
+        const { status, ...body } = refusal;
+        return res.status(status).json({ success: false, ...body });
       }
 
       const {

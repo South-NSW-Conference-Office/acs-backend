@@ -26,9 +26,6 @@ jest.mock('../middleware/auth', () => ({
   authorize: () => (req, res, next) => next(),
   validateOrganizationContext: (req, res, next) => next(),
 }));
-jest.mock('../middleware/quotaCheck', () => ({
-  checkRoleQuota: (req, res, next) => next(),
-}));
 jest.mock('../services/emailService', () => ({}));
 jest.mock('../services/userService', () => ({
   createUser: jest.fn(async (data) => ({ _id: 'new-user', ...data })),

@@ -353,8 +353,9 @@ describe('roleAllowsWrite', () => {
     expect(allows(role, 4, 4, 'delete')).toBe(true);
   });
 
-  it('accepts a wildcard', () => {
-    expect(allows({ permissions: ['*'] }, 2, 2, 'delete')).toBe(true);
+  it('takes no "*" as everything: only isSuperAdmin(user) is, and it is asked first', () => {
+    // A role manager wrote ["*"] into their own role and then wrote anywhere.
+    expect(allows({ permissions: ['*'] }, 2, 2, 'delete')).toBe(false);
   });
 
   it('denies when the role is missing', () => {

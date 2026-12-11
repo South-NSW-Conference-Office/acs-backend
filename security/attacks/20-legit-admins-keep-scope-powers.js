@@ -72,7 +72,11 @@ run('19 legitimate admins keep their powers inside their own branch', async (ctx
   await check('church A1x admin: PUT /api/teams/<team A1x> (panel sends X-Team-Id)', cha.put(`/api/teams/${o.teamA1x._id}`).set('X-Team-Id', o.teamA1x._id.toString()).send({ description: 'by church admin' }), 200);
   await check('church A1x admin: GET /api/teams/<team A1x>/members', cha.get(`/api/teams/${o.teamA1x._id}/members`), 200);
   await check('church A1x admin: GET /api/services/church/<church A1x>', cha.get(`/api/services/church/${o.churchA1x._id}`), 200);
-  await check('church A1x admin: assigns a user to team A1x', cha.post('/api/assignments/assign').send({ userId: u.nobody._id.toString(), teamId: o.teamA1x._id.toString(), role: 'member' }), 200);
+  // A member of their church. Not "nobody": a role-less account from nowhere is
+  // the stranger 9D/22 show must not be adopted.
+  const churchMember = await ctx.models.User.create({ name: 'Viewer Two A1x', email: 'viewer2-a1x@test.invalid', password: ctx.PASSWORD, verified: true,
+    churchAssignments: [{ church: o.churchA1x._id, role: ctx.roles.church_viewer._id }] });
+  await check('church A1x admin: assigns a user of its church to team A1x', cha.post('/api/assignments/assign').send({ userId: churchMember._id.toString(), teamId: o.teamA1x._id.toString(), role: 'member' }), 200);
   await check('church A1x admin: PUT /api/admin/services/<A1x service>', cha.put(`/api/admin/services/${serviceA1x._id}`).send({ descriptionShort: 'by church admin' }), 200);
 
   // Team A1x leader: its team, its members and its services.

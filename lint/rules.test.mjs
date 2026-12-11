@@ -308,3 +308,121 @@ run(
     ["const conferenceId = req.get('X-Conference-Id'); const teamId = req.header('x-team-id');", 2],
   ]
 );
+
+run(
+  'level-default-nullish',
+  [
+    // pending (fix/rbac-roles) models/Role.js, and the two earlier fixes
+    'const level = levelMap[this.level] ?? 2;',
+    'return creationLevels[entityType.toLowerCase()] ?? 4;',
+    'const hierarchyLevel = assignment.role.hierarchyLevel ?? 4;',
+    // Not a level: a missing count or a string is fine with ||.
+    "const days = retentionDays[category] || 90; const name = role.level || 'church';",
+  ],
+  [
+    // models/Role.js before the fix: union's 0 became 2
+    ['const levelMap = { union: 0, church: 2 }; return levelMap[this.level] || 2;', 1],
+    // hierarchicalAuthService.getEntityCreationLevel and routes/auth.js, before their fixes
+    ['return creationLevels[entityType.toLowerCase()] || 4;', 1],
+    ['const hierarchyLevel = assignment.role.hierarchyLevel || 4; const lvl = userLevel || 3;', 2],
+  ]
+);
+
+run(
+  'release-owned-images',
+  [
+    // routes/servicesHierarchical.js and services/teamImageService.js after the fix
+    'storageService.releaseImage(image.key, service._id); storageService.releaseImage(image.thumbnailKey, service._id);',
+    'this.storageService.releaseImage(team.banner.key, team._id);',
+    'MediaFile.deleteOne({ key }); Service.findByIdAndDelete(id);',
+  ],
+  [
+    // routes/servicesHierarchical.js: removing a gallery entry deleted whatever key it named
+    ['if (image.key) { storageService.deleteImage(image.key); } if (image.thumbnailKey) { storageService.deleteImage(image.thumbnailKey); }', 2],
+    // services/teamImageService.js: removing a team banner deleted the library file and its row
+    ['this.storageService.deleteImage(team.banner.key, true);', 1],
+    // routes/admin-services.js: the banner swap released a key the body had planted
+    ['storageService.releaseImage(service.primaryImage.key);', 1],
+    // routes/profile.js
+    ['storageService.deleteFile(user.avatar.key); storageService.deleteImages(keys);', 2],
+  ]
+);
+
+run(
+  'no-user-permissions',
+  [
+    // pending (fix/rbac-roles) routes/roles.js, routes/permissions.js
+    'if (!authorizationService.isSuperAdmin(req.user)) { return deny(); }',
+    // The caller's permissions from authorize(), a team's, a role's: all real.
+    "const ok = req.userPermissions.permissions.includes('users.manage') || teamPermissions.permissions.length || assignment.role.permissions;",
+  ],
+  [
+    // routes/roles.js before the fix
+    ["const { user } = req; const isSuperAdmin = user.permissions?.includes('*') || user.permissions?.includes('all');", 2],
+    // routes/permissions.js before the fix
+    ["const isSuperAdmin = req.user.permissions && req.user.permissions.includes('*');", 2],
+  ]
+);
+
+run(
+  'media-usable-by-caller',
+  [
+    // routes/teams.js after the fix, and services/mediaAccess.js itself
+    "const { mediaFileId } = req.body; const found = findUsableMedia(req.user, mediaFileId);",
+    'async function findUsableMedia(user, mediaFileId) { return MediaFile.findOne({ _id: mediaFileId, isActive: true }); }',
+    // routes/unions.js reads the file a stored banner names, not one from the request
+    'const mediaFile = MediaFile.findById(unionObj.primaryImage.mediaFileId);',
+  ],
+  [
+    // routes/teams.js PUT /:teamId/banner/media before the fix
+    ["const { mediaFileId, alt = '' } = req.body; const mediaFile = MediaFile.findById(mediaFileId);", 1],
+    // routes/admin-services.js PUT /:id/banner
+    ['const mediaFile = MediaFile.findById(req.body.mediaFileId);', 1],
+    ['const id = req.params.id; MediaFile.findOne({ _id: id, isActive: true });', 1],
+  ]
+);
+
+run(
+  'catalogue-write-not-branch-scoped',
+  [
+    // routes/teamTypes.js after the fix
+    "const TeamType = require('../models/TeamType'); router.put('/:id', authenticateToken, requireSuperAdmin, async (req, res) => { await TeamType.findById(req.params.id); });",
+    // Reads stay with the scoped permission.
+    "const TeamType = require('../models/TeamType'); router.get('/all', authorize('teams.read'), async (req, res) => TeamType.find({}));",
+    // A team belongs to a church, so a branch-scoped grant is the right gate.
+    "const Team = require('../models/Team'); router.put('/:teamId', authorize('teams.manage'), async (req, res) => Team.findById(req.params.teamId));",
+    // A catalogue permission no role holds scoped.
+    "const PageContent = require('../../models/PageContent'); router.put('/:pageId', authorize('page_content.manage'), changesSitePages, async (req, res) => PageContent.findOne({}));",
+    // A write in the same file that does not touch the catalogue.
+    "const TeamType = require('../models/TeamType'); const Team = require('../models/Team'); router.post('/teams', authorize('teams.create'), async (req, res) => Team.create(req.body));",
+  ],
+  [
+    // routes/teamTypes.js before the fix
+    ["const TeamType = require('../models/TeamType'); router.put('/:id', validateObjectId('id'), authenticateToken, authorize('teams.manage'), async (req, res) => { const teamType = await TeamType.findById(req.params.id); });", 1],
+    ["const TeamType = require('../models/TeamType'); router.delete('/:id', authenticateToken, authorize('teams.manage'), async (req, res) => { await TeamType.findByIdAndDelete(req.params.id); });", 1],
+    ["const serviceTypeService = require('../services/serviceTypeService'); router.post('/', authorize('services.manage'), asyncHandler(async (req, res) => serviceTypeService.create(req.body)));", 1],
+  ]
+);
+
+run(
+  'team-row-needs-can-add-to-team',
+  [
+    // services/teamService.js addTeamMember after the fix
+    "async function addTeamMember(teamId, userId, role, addedBy) { const target = await authorizationService.findUserForAuthority(userId); if (!authorizationService.canAddToTeam(addedBy, target, team)) throw new Error('no'); return team.addMember(userId, role, addedBy._id); }",
+    // services/universalAssignmentService.js assignUserToTeam after the fix
+    "async function assignUserToTeam(userId, teamId, role, assignedBy) { if (!authorizationService.canAddToTeam(assignedBy, target, team)) throw new AppError('no', 403); user.teamAssignments.push({ teamId, role, status: 'active' }); }",
+    // Removing a row is not adding one.
+    'function remove(user, teamId) { user.teamAssignments = user.teamAssignments.filter((a) => a.teamId !== teamId); }',
+    "User.updateOne({ _id: id }, { $pull: { teamAssignments: { teamId } } });",
+  ],
+  [
+    // services/teamService.js addTeamMember before the fix
+    ['async function addTeamMember(teamId, userId, role, addedBy) { const team = await Team.findById(teamId); const user = await team.addMember(userId, role, addedBy._id); return { team, user }; }', 1],
+    // services/universalAssignmentService.js assignUserToTeam and createTeamInvitation before the fix
+    ["async function assignUserToTeam(userId, teamId, role, assignedBy) { const user = await User.findById(userId); user.teamAssignments.push({ teamId, role, status: 'active', invitedBy: assignedBy }); await user.save(); }", 1],
+    ["async function invite(teamId, email) { const user = await User.findOne({ email }); user.teamAssignments.push({ teamId, status: 'pending' }); }", 1],
+    ["router.post('/x', async (req, res) => { await User.updateOne({ _id: req.body.userId }, { $addToSet: { teamAssignments: { teamId: req.params.teamId } } }); });", 1],
+    // A check in another function does not count.
+    ["function check(a, b, c) { return authorizationService.canAddToTeam(a, b, c); } async function add(team, userId) { return team.addMember(userId); }", 1],
+  ]
+);

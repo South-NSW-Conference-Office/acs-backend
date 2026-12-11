@@ -13,6 +13,9 @@ const request = require('supertest');
 //   leader's "teams.manage" passed authorize('teams.manage') on the system-wide
 //   team-type catalogue, and a church admin who also sat in a team as a plain
 //   member lost every church-admin permission.
+// - /api/assignments never asked whether the caller may put this USER in the
+//   team: a leader made anyone in the system an active member, and a church
+//   admin adopted any role-less account by adding it to a team.
 //
 // The real routes, services and middleware run over in-memory models; sign-in
 // is stubbed to set the caller.
@@ -44,6 +47,9 @@ const Team = require('../models/Team');
 const User = require('../models/User');
 const { authorize } = require('../middleware/auth');
 
+// findUserForAuthority populates the teams a user holds, as mongoose would.
+User.refs['teamAssignments.teamId'] = Team;
+
 const id = (n) => n.toString(16).padStart(24, '0');
 const chA = id(100);
 const chB = id(200);
@@ -64,16 +70,17 @@ const CHURCH_ADMIN = {
   canManage: [3, 4],
   permissions: ['churches.read:own', 'churches.update:own', 'teams.create:own', 'teams.read:own', 'users.manage:own'],
 };
+const CHURCH_VIEWER = { _id: 'r-cv', name: 'church_viewer', hierarchyLevel: 2, canManage: [], permissions: [] };
 
 // A user document with the real User helpers and a no-op populate.
-function person(_id, { teams = [], church, superAdmin = false } = {}) {
+function person(_id, { teams = [], church, churchRole = CHURCH_ADMIN, superAdmin = false } = {}) {
   const doc = {
     _id,
     isSuperAdmin: superAdmin,
     unionAssignments: [],
     conferenceAssignments: [],
     churchAssignments: church
-      ? [{ role: CHURCH_ADMIN, church: { _id: church, hierarchyPath: `uA/cA/${church}` } }]
+      ? [{ role: churchRole, church: { _id: church, hierarchyPath: `uA/cA/${church}` } }]
       : [],
     // Populated, as authenticateToken loads them.
     teamAssignments: teams.map(([teamId, role, status]) => ({
@@ -97,7 +104,11 @@ const people = {
   leader: person(id(904), { teams: [[TEAM_A, 'leader', 'active']] }),
   churchAdmin: person(id(905), { church: chA, teams: [[TEAM_A2, 'member', 'active']] }),
   superAdmin: person(id(906), { superAdmin: true }),
-  target: person(id(907)),
+  // A member of church A, whom its leaders and its admin may put in its teams.
+  target: person(id(907), { church: chA, churchRole: CHURCH_VIEWER }),
+  // Neither belongs to church A.
+  elsewhere: person(id(909), { church: chB, churchRole: CHURCH_VIEWER }),
+  roleless: person(id(910)),
 };
 User.reset(Object.values(people));
 
@@ -135,6 +146,15 @@ describe('only a team manager assigns, never above their own role', () => {
     expect((await assign('churchAdmin', TEAM_A, 'leader', people.target._id)).status).toBe(200);
     expect((await assign('churchAdmin', TEAM_B, 'member', people.target._id)).status).toBe(403);
     expect((await assign('superAdmin', TEAM_B, 'leader', people.target._id)).status).toBe(200);
+  });
+
+  it('nobody puts a user from outside the team\'s church in it', async () => {
+    for (const who of ['leader', 'churchAdmin']) {
+      for (const stranger of ['elsewhere', 'roleless', 'superAdmin']) {
+        expect((await assign(who, TEAM_A, 'member', people[stranger]._id)).status).toBe(403);
+      }
+    }
+    expect(User.docs.find((doc) => doc._id === people.roleless._id).teamAssignments).toEqual([]);
   });
 
   it('the member list is for the team’s managers and its active members', async () => {

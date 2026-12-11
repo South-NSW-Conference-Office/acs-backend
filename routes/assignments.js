@@ -55,7 +55,7 @@ router.post('/assign', async (req, res, next) => {
       userId,
       teamId,
       role,
-      req.user._id
+      req.user
     );
 
     res.json({
@@ -151,7 +151,7 @@ router.post('/move', async (req, res, next) => {
       fromTeamId,
       toTeamId,
       newRole,
-      req.user._id
+      req.user
     );
 
     res.json({
@@ -204,7 +204,7 @@ router.post('/bulk-assign', async (req, res, next) => {
       userIds,
       teamId,
       role,
-      req.user._id
+      req.user
     );
 
     res.json({
@@ -339,7 +339,7 @@ router.post('/invite-to-team', async (req, res, next) => {
       teamId,
       email,
       role,
-      req.user._id,
+      req.user,
       personalMessage
     );
 

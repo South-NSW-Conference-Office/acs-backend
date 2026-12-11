@@ -23,14 +23,15 @@ const activeMembership = (user, teamId) =>
 
 class UniversalAssignmentService {
   /**
-   * Assign user to any team - universal assignment with no organizational restrictions
+   * Make a user an active member of a team. The routes have checked that
+   * `assignedBy` manages the team; this checks they may put this user in it
+   * (authorizationService.canAddToTeam).
+   * @param {String} userId
+   * @param {String} teamId
+   * @param {String} role
+   * @param {Object} assignedBy - The signed-in user (req.user)
    */
-  static async assignUserToTeam(
-    userId,
-    teamId,
-    role = 'member',
-    assignedBy = null
-  ) {
+  static async assignUserToTeam(userId, teamId, role = 'member', assignedBy) {
     try {
       // 1. Validate user exists
       const user = await User.findById(userId);
@@ -46,6 +47,11 @@ class UniversalAssignmentService {
 
       if (!team.isActive) {
         throw new AppError('Cannot assign user to inactive team', 400);
+      }
+
+      const target = await authorizationService.findUserForAuthority(userId);
+      if (!authorizationService.canAddToTeam(assignedBy, target, team)) {
+        throw new AppError('You cannot add this user to the team', 403);
       }
 
       // 3. Validate role
@@ -64,7 +70,7 @@ class UniversalAssignmentService {
         existingAssignment.role = role;
         existingAssignment.status = 'active';
         existingAssignment.joinedAt = new Date();
-        if (assignedBy) existingAssignment.invitedBy = assignedBy;
+        existingAssignment.invitedBy = assignedBy._id;
       } else {
         // Add new team assignment
         user.teamAssignments.push({
@@ -72,7 +78,7 @@ class UniversalAssignmentService {
           role: role,
           status: 'active',
           joinedAt: new Date(),
-          invitedBy: assignedBy,
+          invitedBy: assignedBy._id,
           permissions: [],
         });
       }
@@ -164,19 +170,28 @@ class UniversalAssignmentService {
     fromTeamId,
     toTeamId,
     newRole = 'member',
-    movedBy = null
+    movedBy
   ) {
     try {
-      // 1. Remove from old team
-      await this.removeUserFromTeam(userId, fromTeamId);
+      const user = await User.findById(userId).select('teamAssignments');
+      if (!user) {
+        throw new NotFoundError('User');
+      }
+      if (!user.teamAssignments.some((a) => sameId(a.teamId, fromTeamId))) {
+        throw new AppError('User is not assigned to this team', 400);
+      }
 
-      // 2. Add to new team
+      // Join the new team first, while the old one still places the user in
+      // the mover's branch. If the mover may not put them there, they stay put.
       const result = await this.assignUserToTeam(
         userId,
         toTeamId,
         newRole,
         movedBy
       );
+      if (!sameId(fromTeamId, toTeamId)) {
+        await this.removeUserFromTeam(userId, fromTeamId);
+      }
 
       return {
         success: true,
@@ -196,7 +211,7 @@ class UniversalAssignmentService {
     userIds,
     teamId,
     role = 'member',
-    assignedBy = null
+    assignedBy
   ) {
     const results = {
       successful: [],
@@ -453,7 +468,7 @@ class UniversalAssignmentService {
     teamId,
     email,
     role = 'member',
-    invitedBy = null
+    invitedBy
   ) {
     try {
       const team = await Team.findById(teamId).populate('churchId');
@@ -465,6 +480,13 @@ class UniversalAssignmentService {
       let user = await User.findOne({ email });
 
       if (user) {
+        // An invitation is a row on the user's account too: only for someone
+        // the inviter may add (see assignUserToTeam).
+        const target = await authorizationService.findUserForAuthority(user._id);
+        if (!authorizationService.canAddToTeam(invitedBy, target, team)) {
+          throw new AppError('You cannot add this user to the team', 403);
+        }
+
         // User exists - add team assignment with pending status
         const existingAssignment = user.teamAssignments.find(
           (assignment) => assignment.teamId.toString() === teamId.toString()
@@ -479,7 +501,7 @@ class UniversalAssignmentService {
           role: role,
           status: 'pending',
           joinedAt: new Date(),
-          invitedBy: invitedBy,
+          invitedBy: invitedBy._id,
           permissions: [],
         });
 
@@ -496,7 +518,7 @@ class UniversalAssignmentService {
               role: role,
               status: 'pending',
               joinedAt: new Date(),
-              invitedBy: invitedBy,
+              invitedBy: invitedBy._id,
               permissions: [],
             },
           ],

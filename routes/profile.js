@@ -44,7 +44,7 @@ router.put('/avatar', authenticateToken, upload.avatar, async (req, res) => {
     // Delete old avatar if it exists
     if (user.avatar && user.avatar.key) {
       try {
-        await storageService.deleteFile(user.avatar.key);
+        await storageService.releaseImage(user.avatar.key, user._id);
       } catch (deleteError) {
         // Failed to delete old avatar
       }
@@ -91,7 +91,7 @@ router.delete('/avatar', authenticateToken, async (req, res) => {
     // Delete avatar file if it exists
     if (user.avatar && user.avatar.key) {
       try {
-        await storageService.deleteFile(user.avatar.key);
+        await storageService.releaseImage(user.avatar.key, user._id);
       } catch (deleteError) {
         // Failed to delete avatar file
       }

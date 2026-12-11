@@ -215,6 +215,13 @@ const userSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
     },
+    // The admin who created this user without a role, or last removed one. While
+    // the user holds no role, only they or a super admin may act on them
+    // (authorizationService.canActOnUser).
+    unassignedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
     invitedAt: {
       type: Date,
       default: Date.now,

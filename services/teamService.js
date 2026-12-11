@@ -1,6 +1,8 @@
 const Team = require('../models/Team');
 const User = require('../models/User');
+const Service = require('../models/Service');
 const hierarchicalAuthService = require('./hierarchicalAuthService');
+const authorizationService = require('./authorizationService');
 const { isObjectIdHex } = require('../utils/objectId');
 
 // The user's active membership of a team. teamAssignments[].teamId is a Team
@@ -13,6 +15,11 @@ const activeMembership = (user, teamId) =>
       assignment.status === 'active' &&
       String(assignment.teamId?._id ?? assignment.teamId) === String(teamId)
   );
+
+// What a team's managers get back about the member they added, changed or
+// removed: what the member list shows them, never the whole account. The whole
+// record went back, so a leader read a super admin's account by adding them.
+const memberView = (user) => ({ _id: user._id, name: user.name, email: user.email });
 
 // Leads the team: the leader it names, or an active leader by assignment (as
 // authorizeWithTeam and /api/assignments count them). Only leaderId counted, so
@@ -200,6 +207,27 @@ class TeamService {
 
     // Update team using $set with dot-notation
     await Team.findByIdAndUpdate(teamId, { $set: dotFields });
+
+    // Each service copies its team's church and path when saved
+    // (models/Service.js), and the service checks and church lists read the
+    // copy. Moving only the team left the old church admin editing and archiving
+    // its services, and the new one refused.
+    if (updateFields.churchId) {
+      const services = await Service.find({ teamId: team._id }).select('_id');
+      await Promise.all(
+        services.map((service) =>
+          Service.updateOne(
+            { _id: service._id },
+            {
+              $set: {
+                churchId: updateFields.churchId,
+                hierarchyPath: `${updateFields.hierarchyPath}/service_${service._id}`,
+              },
+            }
+          )
+        )
+      );
+    }
     const updated = await Team.findById(teamId)
       .populate('churchId', 'name hierarchyLevel')
       .populate('leaderId', 'name email avatar')
@@ -231,10 +259,17 @@ class TeamService {
       throw new Error('Insufficient permissions to add members to this team');
     }
 
-    // Add member
+    // Managing the team is not a say over the person: a leader put a super
+    // admin and other unions' admins in their team.
+    const target = await authorizationService.findUserForAuthority(userId);
+    if (!target) throw new Error('User not found');
+    if (!authorizationService.canAddToTeam(addedBy, target, team)) {
+      throw new Error('You cannot add this user to the team');
+    }
+
     const user = await team.addMember(userId, role, addedBy._id);
 
-    return { team, user };
+    return { team, user: memberView(user) };
   }
 
   /**
@@ -274,7 +309,7 @@ class TeamService {
     // Remove member
     const user = await team.removeMember(userId);
 
-    return { team, user };
+    return { team, user: memberView(user) };
   }
 
   /**
@@ -408,7 +443,7 @@ class TeamService {
       await team.save();
     }
 
-    return { team, user };
+    return { team, user: memberView(user) };
   }
 
   /**

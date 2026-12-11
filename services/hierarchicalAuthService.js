@@ -264,8 +264,9 @@ class HierarchicalAuthorizationService {
   roleAllowsWrite(role, userLevel, targetLevel, action) {
     if (!role) return false;
 
+    // No '*' shortcut: super admins are let through before this, and in any
+    // other role '*' is not super admin.
     const permissions = Array.isArray(role.permissions) ? role.permissions : [];
-    if (permissions.includes('*')) return true;
 
     if (targetLevel > userLevel) {
       return Array.isArray(role.canManage) && role.canManage.includes(targetLevel);
