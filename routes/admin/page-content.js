@@ -2,13 +2,32 @@ const express = require('express');
 const router = express.Router();
 const PageContent = require('../../models/PageContent');
 const PageContentVersion = require('../../models/PageContentVersion');
-const { authenticateToken, authorize } = require('../../middleware/auth');
+const { authenticateToken, authorize, checkPermission } = require('../../middleware/auth');
+const authorizationService = require('../../services/authorizationService');
 
 /**
  * Admin routes for page content management
  * All routes require authentication and page_content.manage permission
  */
 router.use(authenticateToken);
+
+// Page content is the public site's: one set for every union, with no union,
+// conference or church on it. Church admins hold page_content.manage too, so a
+// church admin rewrote and published the national home page. Reading stays with
+// page_content.manage; changing needs a super admin, or page_content.manage held
+// through a union or conference assignment.
+const changesSitePages = (req, res, next) => {
+  const allowed =
+    authorizationService.isSuperAdmin(req.user) ||
+    authorizationService
+      .liveOrgAssignments(req.user)
+      .some((assignment) => !assignment.church && checkPermission(assignment.role?.permissions, 'page_content.manage'));
+  if (allowed) return next();
+  return res.status(403).json({
+    success: false,
+    error: 'Only a union or conference administrator can change site pages',
+  });
+};
 
 /**
  * GET /api/admin/page-content
@@ -107,7 +126,7 @@ router.get('/:pageId', authorize('page_content.manage'), async (req, res) => {
  * POST /api/admin/page-content
  * Create new page content
  */
-router.post('/', authorize('page_content.manage'), async (req, res) => {
+router.post('/', authorize('page_content.manage'), changesSitePages, async (req, res) => {
   try {
     const { pageId, pageName, description, slug, sections } = req.body;
 
@@ -159,7 +178,7 @@ router.post('/', authorize('page_content.manage'), async (req, res) => {
  * PUT /api/admin/page-content/:pageId
  * Update page content (saves as draft)
  */
-router.put('/:pageId', authorize('page_content.manage'), async (req, res) => {
+router.put('/:pageId', authorize('page_content.manage'), changesSitePages, async (req, res) => {
   try {
     const page = await PageContent.findOne({ pageId: req.params.pageId });
 
@@ -217,6 +236,7 @@ router.put('/:pageId', authorize('page_content.manage'), async (req, res) => {
 router.post(
   '/:pageId/publish',
   authorize('page_content.manage'),
+  changesSitePages,
   async (req, res) => {
     try {
       const page = await PageContent.findOne({ pageId: req.params.pageId });
@@ -269,6 +289,7 @@ router.post(
 router.post(
   '/:pageId/unpublish',
   authorize('page_content.manage'),
+  changesSitePages,
   async (req, res) => {
     try {
       const page = await PageContent.findOne({ pageId: req.params.pageId });
@@ -348,6 +369,7 @@ router.get(
 router.post(
   '/:pageId/revert/:version',
   authorize('page_content.manage'),
+  changesSitePages,
   async (req, res) => {
     try {
       const page = await PageContent.findOne({ pageId: req.params.pageId });
@@ -411,6 +433,7 @@ router.post(
 router.delete(
   '/:pageId',
   authorize('page_content.manage'),
+  changesSitePages,
   async (req, res) => {
     try {
       const page = await PageContent.findOne({ pageId: req.params.pageId });

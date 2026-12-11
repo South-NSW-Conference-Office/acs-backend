@@ -260,8 +260,9 @@ If you did not expect this email, please contact your system administrator.
     };
 
     const info = await this.transporter.sendMail(mailOptions);
+    // Not the URL: it carries the token that sets this account's password.
     logger.info(
-      `Verification email sent to ${user.email} (messageId=${info.messageId}, url=${verificationUrl})`
+      `Verification email sent to ${user.email} (messageId=${info.messageId})`
     );
     return { success: true, messageId: info.messageId };
   }

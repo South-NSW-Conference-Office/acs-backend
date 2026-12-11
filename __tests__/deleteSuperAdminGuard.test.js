@@ -3,8 +3,8 @@ const request = require('supertest');
 
 // DELETE /api/users/:userId refuses to delete someone above you. The guard read
 // the removed `organizations` field, so it never fired: any admin with
-// users.delete in scope could permanently delete a super admin. It now asks
-// authorizationService.isSuperAdmin for both people.
+// users.delete in scope could permanently delete a super admin. The shared user
+// guard (authorizationService.canActOnUser) now asks isSuperAdmin for both people.
 
 const mockState = { caller: null, target: null, deleted: [] };
 
@@ -14,7 +14,6 @@ jest.mock('../middleware/auth', () => ({
     next();
   },
   authorize: () => (req, res, next) => next(),
-  validateOrganizationContext: (req, res, next) => next(),
 }));
 
 jest.mock('../services/emailService', () => ({}));
@@ -34,17 +33,22 @@ jest.mock('../models/User', () => {
   };
 });
 
-const authorizationService = require('../services/authorizationService');
 const usersRouter = require('../routes/users');
 
 const app = express();
 app.use(express.json());
 app.use('/api/users', usersRouter);
 
-const assignment = (name, hierarchyLevel) => ({
-  role: { _id: `role-${name}`, name, hierarchyLevel, permissions: [] },
-  conference: { _id: 'conf-1' },
-});
+// The parts of the system roles the guard reads.
+const ROLES = {
+  super_admin: { hierarchyLevel: 0, canManage: [1, 2, 3, 4], permissions: ['*'] },
+  conference_admin: { hierarchyLevel: 1, canManage: [2, 3, 4], permissions: ['users.manage:subordinate'] },
+  church_admin: { hierarchyLevel: 2, canManage: [3, 4], permissions: ['users.manage:own'] },
+};
+const assignment = (name) => ({ role: { _id: `role-${name}`, name, ...ROLES[name] } });
+const UNION = { _id: 'u1', hierarchyPath: 'u1' };
+const CONFERENCE = { _id: 'conf-1', hierarchyPath: 'u1/conf-1' };
+const CHURCH = { _id: 'ch1', hierarchyPath: 'u1/conf-1/ch1' };
 
 const person = (id, extra = {}) => ({
   _id: { toString: () => id },
@@ -58,12 +62,12 @@ const person = (id, extra = {}) => ({
 
 beforeEach(() => {
   mockState.deleted = [];
-  jest.spyOn(authorizationService, 'canAccessUser').mockResolvedValue(true);
 });
-afterEach(() => jest.restoreAllMocks());
 
 const conferenceAdmin = () =>
-  person('caller', { conferenceAssignments: [assignment('conference_admin', 1)] });
+  person('caller', {
+    conferenceAssignments: [{ ...assignment('conference_admin'), conference: CONFERENCE }],
+  });
 
 describe('DELETE /api/users/:userId', () => {
   it('refuses to let a conference admin delete a super admin (flag)', async () => {
@@ -79,7 +83,7 @@ describe('DELETE /api/users/:userId', () => {
   it('refuses to let a conference admin delete a super admin (role)', async () => {
     mockState.caller = conferenceAdmin();
     mockState.target = person('target', {
-      unionAssignments: [{ ...assignment('super_admin', 0), union: { _id: 'u1' } }],
+      unionAssignments: [{ ...assignment('super_admin'), union: UNION }],
     });
 
     const res = await request(app).delete('/api/users/target');
@@ -101,7 +105,7 @@ describe('DELETE /api/users/:userId', () => {
   it('lets a conference admin delete a church admin', async () => {
     mockState.caller = conferenceAdmin();
     mockState.target = person('target', {
-      churchAssignments: [{ ...assignment('church_admin', 2), church: { _id: 'ch1' } }],
+      churchAssignments: [{ ...assignment('church_admin'), church: CHURCH }],
     });
 
     const res = await request(app).delete('/api/users/target');

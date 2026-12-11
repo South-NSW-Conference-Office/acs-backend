@@ -1,7 +1,33 @@
 const Team = require('../models/Team');
 const User = require('../models/User');
+const Service = require('../models/Service');
 const hierarchicalAuthService = require('./hierarchicalAuthService');
+const authorizationService = require('./authorizationService');
 const { isObjectIdHex } = require('../utils/objectId');
+
+// The user's active membership of a team. teamAssignments[].teamId is a Team
+// document once authenticateToken has populated it, so compare ids, never
+// `teamId.toString()`: on a document that is the whole object, and it matched
+// nothing.
+const activeMembership = (user, teamId) =>
+  (user?.teamAssignments || []).find(
+    (assignment) =>
+      assignment.status === 'active' &&
+      String(assignment.teamId?._id ?? assignment.teamId) === String(teamId)
+  );
+
+// What a team's managers get back about the member they added, changed or
+// removed: what the member list shows them, never the whole account. The whole
+// record went back, so a leader read a super admin's account by adding them.
+const memberView = (user) => ({ _id: user._id, name: user.name, email: user.email });
+
+// Leads the team: the leader it names, or an active leader by assignment (as
+// authorizeWithTeam and /api/assignments count them). Only leaderId counted, so
+// a leader by assignment, the usual case, could not edit their own team or its
+// members.
+const leadsTeam = (team, user) =>
+  team.leaderId?.toString() === user._id.toString() ||
+  activeMembership(user, team._id)?.role === 'leader';
 
 class TeamService {
   /**
@@ -78,10 +104,7 @@ class TeamService {
       'update'
     );
 
-    if (
-      !hasPermission &&
-      team.leaderId?.toString() !== updatedBy._id.toString()
-    ) {
+    if (!hasPermission && !leadsTeam(team, updatedBy)) {
       throw new Error('Insufficient permissions to update this team');
     }
 
@@ -122,7 +145,9 @@ class TeamService {
         throw new Error('Cannot assign team to inactive church');
       }
 
-      // User must also be able to manage the destination church.
+      // The destination must be a church the user manages. Being the team's
+      // leader is not enough: that let a leader move their team into any church,
+      // another union's included.
       const canManageTarget =
         await hierarchicalAuthService.canUserManageEntityById(
           updatedBy,
@@ -130,10 +155,7 @@ class TeamService {
           newChurch._id,
           'update'
         );
-      if (
-        !canManageTarget &&
-        team.leaderId?.toString() !== updatedBy._id.toString()
-      ) {
+      if (!canManageTarget) {
         throw new Error('Insufficient permissions to move team to this church');
       }
 
@@ -185,6 +207,27 @@ class TeamService {
 
     // Update team using $set with dot-notation
     await Team.findByIdAndUpdate(teamId, { $set: dotFields });
+
+    // Each service copies its team's church and path when saved
+    // (models/Service.js), and the service checks and church lists read the
+    // copy. Moving only the team left the old church admin editing and archiving
+    // its services, and the new one refused.
+    if (updateFields.churchId) {
+      const services = await Service.find({ teamId: team._id }).select('_id');
+      await Promise.all(
+        services.map((service) =>
+          Service.updateOne(
+            { _id: service._id },
+            {
+              $set: {
+                churchId: updateFields.churchId,
+                hierarchyPath: `${updateFields.hierarchyPath}/service_${service._id}`,
+              },
+            }
+          )
+        )
+      );
+    }
     const updated = await Team.findById(teamId)
       .populate('churchId', 'name hierarchyLevel')
       .populate('leaderId', 'name email avatar')
@@ -210,16 +253,23 @@ class TeamService {
         'update'
       );
 
-    const isTeamLeader = team.leaderId?.toString() === addedBy._id.toString();
+    const isTeamLeader = leadsTeam(team, addedBy);
 
     if (!hasChurchPermission && !isTeamLeader) {
       throw new Error('Insufficient permissions to add members to this team');
     }
 
-    // Add member
+    // Managing the team is not a say over the person: a leader put a super
+    // admin and other unions' admins in their team.
+    const target = await authorizationService.findUserForAuthority(userId);
+    if (!target) throw new Error('User not found');
+    if (!authorizationService.canAddToTeam(addedBy, target, team)) {
+      throw new Error('You cannot add this user to the team');
+    }
+
     const user = await team.addMember(userId, role, addedBy._id);
 
-    return { team, user };
+    return { team, user: memberView(user) };
   }
 
   /**
@@ -240,7 +290,7 @@ class TeamService {
         'update'
       );
 
-    const isTeamLeader = team.leaderId?.toString() === removedBy._id.toString();
+    const isTeamLeader = leadsTeam(team, removedBy);
     const isSelfRemoval = userId === removedBy._id.toString();
 
     if (!hasChurchPermission && !isTeamLeader && !isSelfRemoval) {
@@ -259,7 +309,7 @@ class TeamService {
     // Remove member
     const user = await team.removeMember(userId);
 
-    return { team, user };
+    return { team, user: memberView(user) };
   }
 
   /**
@@ -319,10 +369,8 @@ class TeamService {
         'read'
       );
 
-    // Check if user is team member
-    const isMember = user.teamAssignments?.some(
-      (assignment) => assignment.teamId.toString() === teamId
-    );
+    // Check if user is an active member of the team
+    const isMember = Boolean(activeMembership(user, teamId));
 
     if (!hasChurchPermission && !isMember) {
       throw new Error('No permission to view this team');
@@ -365,7 +413,7 @@ class TeamService {
         'update'
       );
 
-    const isTeamLeader = team.leaderId?.toString() === updatedBy._id.toString();
+    const isTeamLeader = leadsTeam(team, updatedBy);
 
     if (!hasChurchPermission && !isTeamLeader) {
       throw new Error('Insufficient permissions to update member roles');
@@ -377,12 +425,11 @@ class TeamService {
       throw new Error('User not found');
     }
 
-    const assignment = user.teamAssignments.find(
-      (a) => a.teamId.toString() === teamId
-    );
-
+    // Only an active membership's role changes. Any row matched, so a pending
+    // invitee was made the team's leader before they had accepted.
+    const assignment = activeMembership(user, teamId);
     if (!assignment) {
-      throw new Error('User is not a member of this team');
+      throw new Error('User is not an active member of this team');
     }
 
     // Update role
@@ -395,7 +442,7 @@ class TeamService {
       await team.save();
     }
 
-    return { team, user };
+    return { team, user: memberView(user) };
   }
 
   /**
@@ -446,6 +493,14 @@ class TeamService {
         const accessibleTeams = await Team.getAccessibleTeams(userHierarchy);
         searchQuery._id = {
           $in: accessibleTeams.map((team) => team._id),
+        };
+      } else if (userHierarchy === null) {
+        // No org-level role ('' is a super admin): only the user's own active
+        // teams. This used to search every team, leader emails included.
+        searchQuery._id = {
+          $in: (user.teamAssignments || [])
+            .filter((assignment) => assignment.status === 'active')
+            .map((assignment) => assignment.teamId?._id ?? assignment.teamId),
         };
       }
     }

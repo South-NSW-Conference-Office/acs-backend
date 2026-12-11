@@ -198,8 +198,6 @@ async function logAuditEntry({
       action: `${req.method} ${req.route?.path || req.path}`,
       method: req.method,
       path: req.originalUrl,
-      organizationContext:
-        req.organizationId || req.headers['x-organization-id'],
       targetResource,
       targetId,
       statusCode: res.statusCode,

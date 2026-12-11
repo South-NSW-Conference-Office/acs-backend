@@ -1,9 +1,10 @@
-/* eslint-disable no-console */
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 
 const logger = require('./services/loggerService');
+const { rejectQueryOperators } = require('./middleware/rejectQueryOperators');
+const { applyRateLimiters } = require('./middleware/rateLimiter');
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -131,6 +132,9 @@ app.use((error, req, res, next) => {
   next(error);
 });
 
+// A "$" key in a body or query string would reach mongoose as an operator.
+app.use(rejectQueryOperators);
+
 // Request logging middleware
 app.use((req, res, next) => {
   const start = Date.now();
@@ -151,6 +155,9 @@ app.use((req, res, next) => {
 
   next();
 });
+
+// Rate limits on sign-in and account recovery. Before the routes, or they never run.
+applyRateLimiters(app);
 
 // Routes
 const routes = [
@@ -253,12 +260,18 @@ app.use('*', (req, res) => {
 // Error handling middleware
 // eslint-disable-next-line no-unused-vars
 app.use((error, req, res, next) => {
-  logger.error(`[ERROR] Unhandled error in ${req.method} ${req.path}:`, {
-    error: error.message,
-    stack: error.stack,
-  });
-
   const statusCode = error.statusCode || error.status || 500;
+
+  // A 4xx is a refusal the code meant (AppError 403 "You cannot add this user
+  // to the team"), not a crash: every one was logged as an unhandled error.
+  if (statusCode >= 500) {
+    logger.error(`[ERROR] Unhandled error in ${req.method} ${req.path}:`, {
+      error: error.message,
+      stack: error.stack,
+    });
+  } else {
+    logger.warn(`[REFUSED] ${req.method} ${req.path} ${statusCode}: ${error.message}`);
+  }
 
   res.status(statusCode).json({
     success: false,

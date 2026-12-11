@@ -6,19 +6,14 @@ const VolunteerRole = require('../models/VolunteerRole');
 const Service = require('../models/Service');
 const { authenticateToken, authorize } = require('../middleware/auth');
 const asyncHandler = require('../utils/asyncHandler');
-const authorizationService = require('../services/authorizationService');
-const {
-  canManageService,
-  getServiceScopeQuery,
-} = require('../middleware/serviceAuth');
-
 // An opportunity belongs to a service, so whoever may edit the service may
 // manage its opportunities. This used to compare user.organizations with
 // opportunity.organization; neither field exists, so everyone but a super admin
-// was refused. A super admin may also clean up one whose service is gone.
-const canManageOpportunitiesOf = async (user, service) =>
-  authorizationService.isSuperAdmin(user) ||
-  canManageService(user, service?.teamId, 'services.update');
+// was refused.
+const {
+  canManageServiceItems,
+  getServiceScopeQuery,
+} = require('../middleware/serviceAuth');
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {
@@ -157,12 +152,20 @@ router.get(
   authorize('services.manage'),
   asyncHandler(async (req, res) => {
     const opportunity = await VolunteerRole.findById(req.params.id)
-      .populate('service', 'name type churchId')
+      .populate('service', 'name type churchId teamId')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email');
 
     if (!opportunity) {
       return res.status(404).json({ error: 'Volunteer opportunity not found' });
+    }
+
+    // The list and every write already asked this; reading one by id did not,
+    // so any admin opened another union's private drafts.
+    if (!(await canManageServiceItems(req.user, opportunity.service))) {
+      return res
+        .status(403)
+        .json({ error: 'Insufficient permissions for this opportunity' });
     }
 
     res.json(opportunity);
@@ -188,7 +191,7 @@ router.post(
 
     // Check if user has permission to manage this service
     const user = req.user;
-    if (!(await canManageOpportunitiesOf(user, service))) {
+    if (!(await canManageServiceItems(user, service))) {
       return res
         .status(403)
         .json({ error: 'Insufficient permissions for this service' });
@@ -249,7 +252,7 @@ router.put(
 
     // Check permissions
     const user = req.user;
-    if (!(await canManageOpportunitiesOf(user, opportunity.service))) {
+    if (!(await canManageServiceItems(user, opportunity.service))) {
       return res
         .status(403)
         .json({ error: 'Insufficient permissions for this opportunity' });
@@ -301,7 +304,7 @@ router.delete(
     }
 
     // Check permissions
-    if (!(await canManageOpportunitiesOf(req.user, opportunity.service))) {
+    if (!(await canManageServiceItems(req.user, opportunity.service))) {
       return res
         .status(403)
         .json({ error: 'Insufficient permissions for this opportunity' });

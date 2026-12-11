@@ -5,6 +5,7 @@ const Team = require('../models/Team');
 // const VolunteerRole = require('../models/VolunteerRole');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const authorizationService = require('../services/authorizationService');
+const { SERVICE_TEAM_ROLES } = require('../utils/teamRoles');
 
 function getTeamIdValue(teamId) {
   if (!teamId) return null;
@@ -34,7 +35,7 @@ function userHasTeamAssignment(user, teamId, permission) {
 
   if (permission.endsWith('.read')) return true;
 
-  return ['leader', 'coordinator', 'communications'].includes(assignment.role);
+  return SERVICE_TEAM_ROLES.includes(assignment.role);
 }
 
 function assignmentCanManageServices(assignment) {
@@ -42,7 +43,7 @@ function assignmentCanManageServices(assignment) {
 
   const explicitPermissions = assignment.permissions || [];
   return (
-    ['leader', 'coordinator', 'communications'].includes(assignment.role) ||
+    SERVICE_TEAM_ROLES.includes(assignment.role) ||
     explicitPermissions.includes('*') ||
     explicitPermissions.some(
       (permission) =>
@@ -99,6 +100,20 @@ async function canManageService(user, teamId, permission = 'services.manage') {
     team.hierarchyPath,
     4,
     action
+  );
+}
+
+/**
+ * Whoever may edit a service manages what belongs to it, its events and its
+ * volunteer opportunities, and reads them one by one. A super admin may also
+ * clean up one whose service is gone. Events used to be scoped by the churches of
+ * every team row on the caller, pending invitations included, and read by id with
+ * no check at all.
+ */
+async function canManageServiceItems(user, service) {
+  return (
+    authorizationService.isSuperAdmin(user) ||
+    canManageService(user, service?.teamId, 'services.update')
   );
 }
 
@@ -193,7 +208,6 @@ function requireServicePermission(permission) {
   return async (req, res, next) => {
     try {
       const { user } = req;
-      const { teamId } = req.body;
       const serviceId = req.params.serviceId || req.params.id;
 
       if (!user) {
@@ -205,10 +219,13 @@ function requireServicePermission(permission) {
         return next();
       }
 
-      let teamIdToCheck = teamId;
-
-      // If updating/deleting existing service, get its team
-      if (serviceId && !teamIdToCheck) {
+      // A service in the URL is checked against the team that owns it. A teamId
+      // in the body used to win, so a leader of one team edited and deleted any
+      // service by adding "teamId": <own team>. No route here moves a service to
+      // another team, so a body teamId is ignored. Creating names no service: the
+      // body's teamId is where the new one will belong.
+      let teamIdToCheck = req.body?.teamId;
+      if (serviceId) {
         const service = await Service.findById(serviceId).select('teamId');
         if (!service) {
           return res.status(404).json({ error: 'Service not found' });
@@ -268,6 +285,7 @@ async function getServiceScopeQuery(user) {
 
 module.exports = {
   canManageService,
+  canManageServiceItems,
   canCreateForTeam,
   canUpdateContent,
   canDeleteContent,

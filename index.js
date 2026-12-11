@@ -8,20 +8,9 @@ if (!process.env.JWT_SECRET) {
 }
 
 const logger = require('./services/loggerService');
-const { applyRateLimiters } = require('./middleware/rateLimiter');
 const app = require('./app');
 
 const PORT = process.env.PORT || 5000;
-
-// Apply rate limiters (requires Redis — skipped in test environment)
-try {
-  logger.info('[RATE-LIMITER] Applying rate limiters...');
-  applyRateLimiters(app);
-  logger.info('[RATE-LIMITER] ✓ Rate limiters applied successfully');
-} catch (error) {
-  logger.error('[RATE-LIMITER] ✗ Failed to apply rate limiters:', error);
-  throw error;
-}
 
 // Function to start the server after database connection
 const startServer = () => {

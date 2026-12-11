@@ -9,8 +9,26 @@ const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const tokenService = require('../services/tokenService');
 const logger = require('../services/loggerService');
 const { validatePassword } = require('../config/security');
+const bcrypt = require('bcryptjs');
 
 const router = express.Router();
+
+// Sign-in gives this one answer for an unknown or inactive email, an account
+// with no password yet and a wrong password, so it cannot be used to find out
+// who has an account. It used to answer each differently.
+const SIGNIN_REFUSED = {
+  success: false,
+  message:
+    'Invalid email or password. If you were invited, use the link in your invitation email.',
+};
+
+// Compares against a throwaway hash, so an email with no password to check
+// takes as long to refuse as a wrong password (bcrypt cost 12, as models/User).
+let paddingHash;
+async function spendPasswordCheck(password) {
+  paddingHash ??= bcrypt.hash(crypto.randomBytes(16).toString('hex'), 12);
+  await bcrypt.compare(password, await paddingHash);
+}
 
 // POST /api/auth/verify-email - Verify email address
 router.post(
@@ -252,6 +270,16 @@ router.post(
 
       const { userId } = req.body;
 
+      // A new invitation replaces the old token and mails a set-password link,
+      // so only for someone the caller manages.
+      const target = await authorizationService.findUserForAuthority(userId);
+      if (!authorizationService.canActOnUser(req.user, target, 'manage')) {
+        return res.status(403).json({
+          success: false,
+          message: 'You do not have permission to invite this user',
+        });
+      }
+
       const user = await User.findById(userId).populate({
         path: 'teamAssignments.teamId',
         populate: { path: 'churchId', select: 'name' },
@@ -349,11 +377,8 @@ router.post(
       });
 
       if (!user) {
-        return res.status(401).json({
-          success: false,
-          message: 'Invalid credentials',
-          err: 'User not found or inactive',
-        });
+        await spendPasswordCheck(password);
+        return res.status(401).json(SIGNIN_REFUSED);
       }
 
       // Check if account is locked
@@ -364,14 +389,10 @@ router.post(
         });
       }
 
-      // Check if user has set up their password
+      // An invited user who has not set a password yet.
       if (!user.password) {
-        return res.status(400).json({
-          success: false,
-          message:
-            'Please complete your account setup by setting a password first. Check your email for the verification link.',
-          err: 'Password not set',
-        });
+        await spendPasswordCheck(password);
+        return res.status(401).json(SIGNIN_REFUSED);
       }
 
       // Check password
@@ -384,11 +405,7 @@ router.post(
         }
         await user.save();
 
-        return res.status(401).json({
-          success: false,
-          message: 'Invalid credentials',
-          err: 'Incorrect password',
-        });
+        return res.status(401).json(SIGNIN_REFUSED);
       }
 
       // Reset failed login attempts on successful login
@@ -972,48 +989,5 @@ router.get('/is-auth-hierarchical', authenticateToken, async (req, res) => {
     });
   }
 });
-
-// POST /api/auth/validate-org-access - Validate organization access
-router.post(
-  '/validate-org-access',
-  authenticateToken,
-  [
-    body('organizationId')
-      .isMongoId()
-      .withMessage('Valid organization ID required'),
-  ],
-  async (req, res) => {
-    try {
-      const errors = validationResult(req);
-      if (!errors.isEmpty()) {
-        return res.status(400).json({
-          success: false,
-          message: 'Validation failed',
-          errors: errors.array(),
-        });
-      }
-
-      const { organizationId } = req.body;
-
-      const hasAccess = await authorizationService.validateOrganizationAccess(
-        req.user,
-        organizationId
-      );
-
-      res.json({
-        success: true,
-        hasAccess,
-      });
-    } catch (error) {
-      res.status(500).json({
-        success: false,
-        message: 'Internal server error',
-        ...(process.env.NODE_ENV === 'development'
-          ? { err: error.message }
-          : {}),
-      });
-    }
-  }
-);
 
 module.exports = router;

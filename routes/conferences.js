@@ -8,9 +8,9 @@ const {
   requireSuperAdmin,
 } = require('../middleware/auth');
 const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
-const authorizationService = require('../services/authorizationService');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
+const { findUsableMedia } = require('../services/mediaAccess');
 
 const router = express.Router();
 
@@ -127,21 +127,23 @@ router.get(
       }
 
       const { unionId, includeInactive } = req.query;
-      const query = {};
 
+      // Only the user's own branch. A user with no hierarchy path skipped the
+      // filter and got every conference, inactive ones included.
+      const scope = await hierarchicalAuthService.subtreeFilter(req.user);
+      if (!scope) {
+        return res.json({
+          success: true,
+          message: 'Conferences retrieved successfully',
+          data: [],
+          count: 0,
+        });
+      }
+
+      const query = { ...scope };
       if (unionId) query.unionId = unionId;
       if (!includeInactive || includeInactive !== 'true') {
         query.isActive = true;
-      }
-
-      // Filter based on user's hierarchy access
-      const userPath = await hierarchicalAuthService.getUserHierarchyPath(
-        req.user
-      );
-
-      if (!authorizationService.isSuperAdmin(req.user) && userPath) {
-        // Non-super admin users can only see conferences in their subtree
-        query.hierarchyPath = { $regex: `^${userPath}` };
       }
 
       const conferences = await Conference.find(query)
@@ -597,14 +599,13 @@ router.put(
         });
       }
 
-      // Get the media file
       const MediaFile = require('../models/MediaFile');
-      const mediaFile = await MediaFile.findById(mediaFileId);
+      const { mediaFile, status, message } = await findUsableMedia(
+        req.user,
+        mediaFileId
+      );
       if (!mediaFile) {
-        return res.status(404).json({
-          success: false,
-          message: 'Media file not found',
-        });
+        return res.status(status).json({ success: false, message });
       }
 
       // Update conference banner
@@ -676,7 +677,7 @@ router.delete(
       await Church.deleteMany({ hierarchyPath: hierarchyRegex });
 
       if (conference.primaryImage?.key) {
-        try { await storageService.releaseImage(conference.primaryImage.key); }
+        try { await storageService.releaseImage(conference.primaryImage.key, conference._id); }
         catch (err) { console.error(`Failed to delete banner for conference ${id}:`, err); }
       }
 

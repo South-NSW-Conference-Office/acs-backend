@@ -45,6 +45,7 @@ function fakeModel(initialDocs = [], refs = {}) {
         },
       },
       toObject: { value: () => ({ ...doc }) },
+      toJSON: { value: () => ({ ...doc }) },
     });
     return doc;
   };
@@ -100,9 +101,34 @@ function fakeModel(initialDocs = [], refs = {}) {
       const index = model.docs.findIndex((d) => sameId(d, id));
       return index === -1 ? null : model.docs.splice(index, 1)[0];
     },
-    updateOne: async () => ({ acknowledged: true }),
+    // Applied when the query is awaited. Answers with the updated doc.
+    findByIdAndUpdate: (id, update = {}) =>
+      query(() => {
+        const index = model.docs.findIndex((d) => sameId(d, id));
+        if (index === -1) return null;
+        model.docs[index] = applyUpdate(model.docs[index], update);
+        return model.docs[index];
+      }),
+    updateOne: async (filter = {}, update = {}) => {
+      const index = model.docs.findIndex(sift(filter));
+      if (index !== -1) model.docs[index] = applyUpdate(model.docs[index], update);
+      return { acknowledged: true, matchedCount: index === -1 ? 0 : 1 };
+    },
   });
   return model;
+}
+
+// $set, $push and $pull on top-level fields, which is all the routes under test
+// use. $pull matches array items with sift, as MongoDB matches them.
+function applyUpdate(stored, update) {
+  const doc = { ...stored, ...update.$set };
+  for (const [field, item] of Object.entries(update.$push || {})) {
+    doc[field] = [...(doc[field] || []), item];
+  }
+  for (const [field, match] of Object.entries(update.$pull || {})) {
+    doc[field] = (doc[field] || []).filter((item) => !sift(match)(item));
+  }
+  return doc;
 }
 
 // Replaces the id at `parts` (a dotted path, which may pass through arrays,

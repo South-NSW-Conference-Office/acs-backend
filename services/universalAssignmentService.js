@@ -1,22 +1,34 @@
 const User = require('../models/User');
 const Team = require('../models/Team');
 const authorizationService = require('./authorizationService');
+const hierarchicalAuthService = require('./hierarchicalAuthService');
 const {
   AppError,
   NotFoundError,
   ConflictError,
 } = require('../middleware/errorHandler');
+const { TEAM_ROLES, TEAM_ROLE_RANK, activeMembersOf } = require('../utils/teamRoles');
+
+const sameId = (a, b) => String(a?._id ?? a) === String(b?._id ?? b);
+
+// The user's active membership of a team, if any. A pending invitee has not
+// joined yet.
+const activeMembership = (user, teamId) =>
+  (user?.teamAssignments || []).find(
+    (assignment) => assignment.status === 'active' && sameId(assignment.teamId, teamId)
+  );
 
 class UniversalAssignmentService {
   /**
-   * Assign user to any team - universal assignment with no organizational restrictions
+   * Make a user an active member of a team. The routes have checked that
+   * `assignedBy` manages the team; this checks they may put this user in it
+   * (authorizationService.canAddToTeam).
+   * @param {String} userId
+   * @param {String} teamId
+   * @param {String} role
+   * @param {Object} assignedBy - The signed-in user (req.user)
    */
-  static async assignUserToTeam(
-    userId,
-    teamId,
-    role = 'member',
-    assignedBy = null
-  ) {
+  static async assignUserToTeam(userId, teamId, role = 'member', assignedBy) {
     try {
       // 1. Validate user exists
       const user = await User.findById(userId);
@@ -34,9 +46,13 @@ class UniversalAssignmentService {
         throw new AppError('Cannot assign user to inactive team', 400);
       }
 
+      const target = await authorizationService.findUserForAuthority(userId);
+      if (!authorizationService.canAddToTeam(assignedBy, target, team)) {
+        throw new AppError('You cannot add this user to the team', 403);
+      }
+
       // 3. Validate role
-      const validRoles = ['leader', 'coordinator', 'member'];
-      if (!validRoles.includes(role)) {
+      if (!TEAM_ROLES.includes(role)) {
         throw new AppError('Invalid team role', 400);
       }
 
@@ -50,7 +66,7 @@ class UniversalAssignmentService {
         existingAssignment.role = role;
         existingAssignment.status = 'active';
         existingAssignment.joinedAt = new Date();
-        if (assignedBy) existingAssignment.invitedBy = assignedBy;
+        existingAssignment.invitedBy = assignedBy._id;
       } else {
         // Add new team assignment
         user.teamAssignments.push({
@@ -58,7 +74,7 @@ class UniversalAssignmentService {
           role: role,
           status: 'active',
           joinedAt: new Date(),
-          invitedBy: assignedBy,
+          invitedBy: assignedBy._id,
           permissions: [],
         });
       }
@@ -150,19 +166,28 @@ class UniversalAssignmentService {
     fromTeamId,
     toTeamId,
     newRole = 'member',
-    movedBy = null
+    movedBy
   ) {
     try {
-      // 1. Remove from old team
-      await this.removeUserFromTeam(userId, fromTeamId);
+      const user = await User.findById(userId).select('teamAssignments');
+      if (!user) {
+        throw new NotFoundError('User');
+      }
+      if (!user.teamAssignments.some((a) => sameId(a.teamId, fromTeamId))) {
+        throw new AppError('User is not assigned to this team', 400);
+      }
 
-      // 2. Add to new team
+      // Join the new team first, while the old one still places the user in
+      // the mover's branch. If the mover may not put them there, they stay put.
       const result = await this.assignUserToTeam(
         userId,
         toTeamId,
         newRole,
         movedBy
       );
+      if (!sameId(fromTeamId, toTeamId)) {
+        await this.removeUserFromTeam(userId, fromTeamId);
+      }
 
       return {
         success: true,
@@ -182,7 +207,7 @@ class UniversalAssignmentService {
     userIds,
     teamId,
     role = 'member',
-    assignedBy = null
+    assignedBy
   ) {
     const results = {
       successful: [],
@@ -213,37 +238,17 @@ class UniversalAssignmentService {
   }
 
   /**
-   * Get assignable teams for a user - teams the current admin can assign users to
+   * Teams the user may assign people to: every team for a super admin, the
+   * teams in their branch for an org admin, and the teams they actively lead.
+   * This listed the teams of every church the user had any team assignment in,
+   * pending invitations included.
    */
-  static async getAssignableTeams(adminUserId) {
+  static async getAssignableTeams(user) {
     try {
-      const admin = await User.findById(adminUserId);
-      if (!admin) {
-        throw new NotFoundError('Admin user');
-      }
-
-      // Super admins can assign to any team
-      if (authorizationService.isSuperAdmin(admin)) {
-        return Team.find({ isActive: true })
-          .populate('churchId', 'name')
-          .sort({ name: 1 });
-      }
-
-      // Get admin's organizational scope through their team memberships
-      const adminScope = await admin.getOrganizationalScope();
-
-      // Find teams within admin's accessible churches
-      if (adminScope.churches.length > 0) {
-        return Team.find({
-          churchId: { $in: adminScope.churches },
-          isActive: true,
-        })
-          .populate('churchId', 'name')
-          .sort({ name: 1 });
-      }
-
-      // If admin has no team assignments, return empty array
-      return [];
+      const leading = (user?.teamAssignments || [])
+        .filter((assignment) => assignment.status === 'active' && assignment.role === 'leader')
+        .map((assignment) => assignment.teamId?._id ?? assignment.teamId);
+      return this.findTeamsInScope(user, leading);
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw new AppError('Failed to fetch assignable teams', 500);
@@ -251,35 +256,76 @@ class UniversalAssignmentService {
   }
 
   /**
-   * Validate assignment permissions - check if admin can assign to team
+   * Teams the user may see: every team for a super admin, the teams in their
+   * branch for an org admin, and the teams they are an active member of.
    */
-  static async validateAssignmentPermission(adminUserId, teamId) {
-    try {
-      const admin = await User.findById(adminUserId);
-      if (!admin) {
-        throw new NotFoundError('Admin user');
-      }
+  static async getAccessibleTeams(user) {
+    const memberOf = (user?.teamAssignments || [])
+      .filter((assignment) => assignment.status === 'active')
+      .map((assignment) => assignment.teamId?._id ?? assignment.teamId);
+    return this.findTeamsInScope(user, memberOf);
+  }
 
-      // Super admins can assign to any team
-      if (authorizationService.isSuperAdmin(admin)) {
+  static async findTeamsInScope(user, ownTeamIds) {
+    const subtree = await hierarchicalAuthService.subtreeFilter(user);
+    const branches = [
+      ...(subtree ? [subtree] : []),
+      ...(ownTeamIds.length > 0 ? [{ _id: { $in: ownTeamIds } }] : []),
+    ];
+    if (branches.length === 0) return [];
+    const scope = subtree && Object.keys(subtree).length === 0 ? {} : { $or: branches };
+    return Team.find({ ...scope, isActive: true })
+      .populate('churchId', 'name')
+      .sort({ name: 1 });
+  }
+
+  /**
+   * May `user` add people to, or remove them from, this team, and hand out
+   * `role`? Only a team's managers may: a super admin, an org admin whose
+   * branch holds the team, or an active leader of this very team. A leader never
+   * gives a role above their own.
+   *
+   * This asked only whether the user had any team assignment, of any status, in
+   * the team's church. A pending invitee made themselves the team's active
+   * leader, and an active member of a sibling team could fill this one.
+   *
+   * @param {Object} user - The signed-in user (req.user)
+   * @param {String} teamId
+   * @param {Object} [options]
+   * @param {String} [options.role] - The team role being handed out
+   */
+  static async validateAssignmentPermission(user, teamId, { role } = {}) {
+    try {
+      if (!user) return false;
+      if (authorizationService.isSuperAdmin(user)) {
         return true;
       }
 
-      const team = await Team.findById(teamId).populate('churchId');
+      const team = await Team.findById(teamId);
       if (!team) {
         throw new NotFoundError('Team');
       }
 
-      // Get admin's organizational scope
-      const adminScope = await admin.getOrganizationalScope();
+      if (await hierarchicalAuthService.canUserManageEntity(user, team.hierarchyPath, 'manage')) {
+        return true;
+      }
 
-      // Check if team's church is within admin's scope
-      const teamChurchId = team.churchId._id.toString();
-      return adminScope.churches.includes(teamChurchId);
+      const membership = activeMembership(user, teamId);
+      if (membership?.role !== 'leader') return false;
+      return !role || (TEAM_ROLE_RANK[role] ?? Infinity) <= TEAM_ROLE_RANK[membership.role];
     } catch (error) {
       if (error instanceof AppError) throw error;
       return false; // Default to no permission on error
     }
+  }
+
+  /**
+   * May `user` read this team's member list? Its managers (above), and its own
+   * active members, as GET /api/teams/:teamId/members allows.
+   */
+  static async canViewTeamMembers(user, teamId) {
+    if (activeMembership(user, teamId)) return true;
+    return this.validateAssignmentPermission(user, teamId);
   }
 
   /**
@@ -346,14 +392,12 @@ class UniversalAssignmentService {
   }
 
   /**
-   * Update team member count
+   * Store the team's count of active members. The two dotted keys matched on
+   * different rows: a pending row here and an active one in another team counted.
    */
   static async updateTeamMemberCount(teamId) {
     try {
-      const memberCount = await User.countDocuments({
-        'teamAssignments.teamId': teamId,
-        'teamAssignments.status': 'active',
-      });
+      const memberCount = await User.countDocuments(activeMembersOf(teamId));
 
       await Team.findByIdAndUpdate(teamId, { memberCount });
 
@@ -418,7 +462,7 @@ class UniversalAssignmentService {
     teamId,
     email,
     role = 'member',
-    invitedBy = null
+    invitedBy
   ) {
     try {
       const team = await Team.findById(teamId).populate('churchId');
@@ -430,6 +474,13 @@ class UniversalAssignmentService {
       let user = await User.findOne({ email });
 
       if (user) {
+        // An invitation is a row on the user's account too: only for someone
+        // the inviter may add (see assignUserToTeam).
+        const target = await authorizationService.findUserForAuthority(user._id);
+        if (!authorizationService.canAddToTeam(invitedBy, target, team)) {
+          throw new AppError('You cannot add this user to the team', 403);
+        }
+
         // User exists - add team assignment with pending status
         const existingAssignment = user.teamAssignments.find(
           (assignment) => assignment.teamId.toString() === teamId.toString()
@@ -444,7 +495,7 @@ class UniversalAssignmentService {
           role: role,
           status: 'pending',
           joinedAt: new Date(),
-          invitedBy: invitedBy,
+          invitedBy: invitedBy._id,
           permissions: [],
         });
 
@@ -461,7 +512,7 @@ class UniversalAssignmentService {
               role: role,
               status: 'pending',
               joinedAt: new Date(),
-              invitedBy: invitedBy,
+              invitedBy: invitedBy._id,
               permissions: [],
             },
           ],

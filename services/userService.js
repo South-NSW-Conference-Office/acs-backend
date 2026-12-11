@@ -11,161 +11,6 @@ const emailService = require('./emailService');
 const logger = require('./loggerService');
 
 class UserService {
-  // Get users with filtering and pagination - TEAM-CENTRIC
-  static async getUsers(
-    filters = {},
-    pagination = {},
-    userPermissions = {},
-    requestingUserId = null
-  ) {
-    try {
-      const {
-        search,
-        teamId,
-        churchId,
-        role,
-        isActive = true,
-        verified,
-      } = filters;
-
-      const {
-        limit = 50,
-        skip = 0,
-        sortBy = 'createdAt',
-        sortOrder = -1,
-      } = pagination;
-
-      // Build query
-      const query = { isActive };
-
-      if (search) {
-        query.$or = [
-          { name: { $regex: search, $options: 'i' } },
-          { email: { $regex: search, $options: 'i' } },
-        ];
-      }
-
-      if (verified !== undefined) {
-        query.verified = verified;
-      }
-
-      // Apply team-based filtering
-      if (!userPermissions.permissions?.includes('*') && requestingUserId) {
-        const accessibleTeams =
-          await this.getUserAccessibleTeams(requestingUserId);
-
-        if (teamId) {
-          // Check if requesting user can access the specified team
-          if (!accessibleTeams.includes(teamId.toString())) {
-            return { users: [], total: 0, pagination: {} };
-          }
-          query['teamAssignments.teamId'] = teamId;
-        } else {
-          // Filter to only users in accessible teams
-          if (accessibleTeams.length > 0) {
-            query['teamAssignments.teamId'] = { $in: accessibleTeams };
-          } else {
-            return { users: [], total: 0, pagination: {} };
-          }
-        }
-      } else if (teamId) {
-        query['teamAssignments.teamId'] = teamId;
-      }
-
-      // Filter by church (through team assignments)
-      if (churchId) {
-        const churchTeams = await Team.find({
-          churchId,
-          isActive: true,
-        }).select('_id');
-        const churchTeamIds = churchTeams.map((team) => team._id);
-        query['teamAssignments.teamId'] = { $in: churchTeamIds };
-      }
-
-      // Filter by team role
-      if (role) {
-        query['teamAssignments.role'] = role;
-      }
-
-      // Execute query with pagination
-      const users = await User.find(query)
-        .populate({
-          path: 'teamAssignments.teamId',
-          populate: { path: 'churchId', select: 'name' },
-        })
-        .populate('primaryTeam', 'name')
-        .select('-password')
-        .sort({ [sortBy]: sortOrder })
-        .limit(limit)
-        .skip(skip)
-        .lean();
-
-      const total = await User.countDocuments(query);
-
-      // Add computed id field and organizational context for frontend compatibility
-      const usersWithId = users.map((user) => ({
-        ...user,
-        id: user._id.toString(),
-      }));
-
-      return {
-        users: usersWithId,
-        total,
-        pagination: {
-          limit,
-          skip,
-          hasMore: skip + limit < total,
-          totalPages: Math.ceil(total / limit),
-          currentPage: Math.floor(skip / limit) + 1,
-        },
-      };
-    } catch (error) {
-      throw new AppError('Failed to fetch users', 500);
-    }
-  }
-
-  // Get single user by ID - TEAM-CENTRIC
-  static async getUserById(id, userPermissions = {}, requestingUserId = null) {
-    try {
-      const user = await User.findById(id)
-        .populate({
-          path: 'teamAssignments.teamId',
-          populate: {
-            path: 'churchId',
-            populate: {
-              path: 'conferenceId',
-              populate: { path: 'unionId' },
-            },
-          },
-        })
-        .populate('primaryTeam', 'name category tags')
-        .select('-password')
-        .lean();
-
-      if (!user) {
-        throw new NotFoundError('User');
-      }
-
-      // Check if requesting user can access this user
-      const canAccess = await this.canUserAccessUser(
-        requestingUserId,
-        id,
-        userPermissions
-      );
-      if (!canAccess) {
-        throw new AppError('Insufficient permissions to access this user', 403);
-      }
-
-      return {
-        ...user,
-        id: user._id.toString(),
-      };
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw new AppError('Failed to fetch user', 500);
-    }
-  }
-
   // Create new user - TEAM-CENTRIC (preserves invitation system)
   static async createUser(userData, createdBy) {
     try {
@@ -260,6 +105,15 @@ class UserService {
         conferenceAssignments: processedConferenceAssignments,
         churchAssignments: processedChurchAssignments,
       };
+
+      // Created without a role: it is its creator's until it has one.
+      const hasRole = [
+        validatedTeamAssignments,
+        processedUnionAssignments,
+        processedConferenceAssignments,
+        processedChurchAssignments,
+      ].some((list) => list.length > 0);
+      if (!hasRole) userFields.unassignedBy = createdBy;
 
       // Only add password if provided (for users who need to set it later)
       if (password) {
@@ -387,109 +241,6 @@ class UserService {
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw new AppError('Failed to fetch user assignments', 500);
-    }
-  }
-
-  // Get teams accessible to a user
-  static async getUserAccessibleTeams(userId) {
-    try {
-      const user = await User.findById(userId);
-      if (!user) {
-        throw new NotFoundError('User');
-      }
-
-      // Super admins can access all teams
-      if (authorizationService.isSuperAdmin(user)) {
-        const allTeams = await Team.find({ isActive: true }).select('_id');
-        return allTeams.map((team) => team._id.toString());
-      }
-
-      // Get user's organizational scope through team memberships
-      const scope = await user.getOrganizationalScope();
-
-      // Find teams within user's accessible churches
-      if (scope.churches.length > 0) {
-        const accessibleTeams = await Team.find({
-          churchId: { $in: scope.churches },
-          isActive: true,
-        }).select('_id');
-
-        return accessibleTeams.map((team) => team._id.toString());
-      }
-
-      return [];
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw new AppError('Failed to fetch accessible teams', 500);
-    }
-  }
-
-  // Helper methods - TEAM-CENTRIC
-
-  static async canUserAccessUser(
-    requestingUserId,
-    targetUserId,
-    userPermissions
-  ) {
-    // System admins can access all users
-    if (userPermissions.permissions?.includes('*')) {
-      return true;
-    }
-
-    // Users can access themselves
-    if (requestingUserId === targetUserId) {
-      return true;
-    }
-
-    if (!requestingUserId) {
-      return false;
-    }
-
-    try {
-      // Get both users
-      const requestingUser = await User.findById(requestingUserId);
-      const targetUser = await User.findById(targetUserId);
-
-      if (!requestingUser || !targetUser) {
-        return false;
-      }
-
-      // Super admins can access all users
-      if (authorizationService.isSuperAdmin(requestingUser)) {
-        return true;
-      }
-
-      // Check if users share organizational scope through team memberships
-      const requestingUserScope = await requestingUser.getOrganizationalScope();
-      const targetUserScope = await targetUser.getOrganizationalScope();
-
-      // Check for shared churches
-      const sharedChurches = requestingUserScope.churches.filter((churchId) =>
-        targetUserScope.churches.includes(churchId)
-      );
-
-      if (sharedChurches.length > 0) {
-        return true;
-      }
-
-      // Check for shared conferences
-      const sharedConferences = requestingUserScope.conferences.filter(
-        (conferenceId) => targetUserScope.conferences.includes(conferenceId)
-      );
-
-      if (sharedConferences.length > 0) {
-        return true;
-      }
-
-      // Check for shared unions
-      const sharedUnions = requestingUserScope.unions.filter((unionId) =>
-        targetUserScope.unions.includes(unionId)
-      );
-
-      return sharedUnions.length > 0;
-    } catch (error) {
-      // Silently handle access check error
-      return false;
     }
   }
 

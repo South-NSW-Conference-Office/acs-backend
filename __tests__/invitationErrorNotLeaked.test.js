@@ -21,12 +21,8 @@ jest.mock('../middleware/auth', () => ({
     req.user = { _id: 'admin-1' };
     next();
   },
-  validateOrganizationContext: (req, res, next) => next(),
 }));
 
-jest.mock('../middleware/quotaCheck', () => ({
-  checkRoleQuota: (req, res, next) => next(),
-}));
 
 jest.mock('../services/userService', () => ({
   createUser: jest.fn(async () => mockState.created),

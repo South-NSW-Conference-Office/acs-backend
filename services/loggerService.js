@@ -256,7 +256,6 @@ class LoggerService {
       ip: req.ip,
       userAgent: req.get('User-Agent'),
       userId: req.user?._id,
-      organizationId: req.headers['x-organization-id'],
       timestamp: new Date().toISOString(),
     };
 

@@ -3,6 +3,13 @@ const router = express.Router();
 const mongoose = require('mongoose');
 const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
 const { isObjectIdHex } = require('../utils/objectId');
+const { TEAM_ROLES } = require('../utils/teamRoles');
+
+const invalidTeamRole = (res) =>
+  res.status(400).json({
+    success: false,
+    message: `Invalid team role. Must be one of: ${TEAM_ROLES.join(', ')}`,
+  });
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {
@@ -22,12 +29,12 @@ const {
   authorize,
   authorizeWithTeam,
 } = require('../middleware/auth');
-const { checkRoleQuota } = require('../middleware/quotaCheck');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const { upload, handleUploadError } = require('../middleware/uploadMiddleware');
 const TeamService = require('../services/teamService');
 const teamImageService = require('../services/teamImageService');
 const authorizationService = require('../services/authorizationService');
+const { findUsableMedia } = require('../services/mediaAccess');
 const Team = require('../models/Team');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 
@@ -290,6 +297,17 @@ router.post(
         });
       }
 
+      // The leader joins the team, so the same rule as adding a member.
+      if (leaderId) {
+        const leader = await authorizationService.findUserForAuthority(leaderId);
+        if (!authorizationService.canAddToTeam(req.user, leader, church)) {
+          return res.status(403).json({
+            success: false,
+            message: 'You cannot add this user to the team',
+          });
+        }
+      }
+
       // Create team with church binding
       const team = await Team.createTeam({
         name,
@@ -342,12 +360,12 @@ router.put(
   }
 );
 
-// Add team member
+// Add team member. body.role is a team role word, not a Role document: team
+// roles carry no quota.
 router.post(
   '/:teamId/members',
   authenticateToken,
   authorizeWithTeam('teams.manage_members'),
-  checkRoleQuota,
   auditLog('team.member.add'),
   async (req, res) => {
     try {
@@ -360,6 +378,7 @@ router.post(
           message: 'User ID is required',
         });
       }
+      if (!TEAM_ROLES.includes(role)) return invalidTeamRole(res);
 
       const result = await TeamService.addTeamMember(
         teamId,
@@ -399,6 +418,7 @@ router.put(
           message: 'New role is required',
         });
       }
+      if (!TEAM_ROLES.includes(role)) return invalidTeamRole(res);
 
       const result = await TeamService.updateMemberRole(
         teamId,
@@ -480,7 +500,7 @@ router.get(
         success: true,
         data: members,
         meta: {
-          total: team.memberCount,
+          total: await team.countMembers(role),
           limit: parseInt(limit),
           skip: parseInt(skip),
         },
@@ -536,7 +556,7 @@ router.delete(
       // explicitly here to keep users' teamAssignments consistent.
       const User = mongoose.model('User');
       await User.updateMany(
-        { 'teamAssignments.teamId': teamId },
+        { teamAssignments: { $elemMatch: { teamId } } },
         { $pull: { teamAssignments: { teamId: teamId } } }
       );
 
@@ -727,15 +747,12 @@ router.put(
         });
       }
 
-      // Get the media file
-      const MediaFile = require('../models/MediaFile');
-      const mediaFile = await MediaFile.findById(mediaFileId);
-
+      const { mediaFile, status, message } = await findUsableMedia(
+        req.user,
+        mediaFileId
+      );
       if (!mediaFile) {
-        return res.status(404).json({
-          success: false,
-          message: 'Media file not found',
-        });
+        return res.status(status).json({ success: false, message });
       }
 
       // Get team and update banner with media file info
@@ -798,15 +815,12 @@ router.put(
         });
       }
 
-      // Get the media file
-      const MediaFile = require('../models/MediaFile');
-      const mediaFile = await MediaFile.findById(mediaFileId);
-
+      const { mediaFile, status, message } = await findUsableMedia(
+        req.user,
+        mediaFileId
+      );
       if (!mediaFile) {
-        return res.status(404).json({
-          success: false,
-          message: 'Media file not found',
-        });
+        return res.status(status).json({ success: false, message });
       }
 
       // Get team and update profile photo with media file info

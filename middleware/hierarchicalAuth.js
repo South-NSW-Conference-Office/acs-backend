@@ -4,6 +4,16 @@
 // requireSuperAdmin let union admins through (see lint/BUG-RULES.md).
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const authorizationService = require('../services/authorizationService');
+const { isObjectIdHex } = require('../utils/objectId');
+
+// Where each entity type is created: the request-body field naming the parent,
+// the parent's type, and the level of the new entity.
+const CREATED_UNDER = {
+  conference: { field: 'unionId', parentType: 'union', level: 1 },
+  church: { field: 'conferenceId', parentType: 'conference', level: 2 },
+  team: { field: 'churchId', parentType: 'church', level: 3 },
+  service: { field: 'teamId', parentType: 'team', level: 4 },
+};
 
 /**
  * authorizeHierarchical
@@ -37,11 +47,14 @@ const authorizeHierarchical = (requiredAction, targetEntityType) => {
       req.userHierarchyPath = userPath;
       req.hierarchicalAccess = true;
 
-      // 2. Determine target entity (only for routes with :id param)
+      // 2. Determine target entity, from the URL only. Without :churchId here,
+      // /teams/church/:churchId and /services/church/:churchId had no target, so
+      // any signed-in user read any church's teams and archived services.
       const entityId =
         req.params.id ||
         req.params.teamId ||
         req.params.serviceId ||
+        req.params.churchId ||
         req.params.organizationId;
       let targetEntity = null;
 
@@ -75,7 +88,40 @@ const authorizeHierarchical = (requiredAction, targetEntityType) => {
             message: 'Insufficient permissions',
           });
         }
+      } else if (
+        requiredAction === 'create' &&
+        !authorizationService.isSuperAdmin(user) &&
+        CREATED_UNDER[targetEntityType] &&
+        req.body?.[CREATED_UNDER[targetEntityType].field]
+      ) {
+        // Creating under a named parent: the parent must be in the user's branch
+        // and the role must create that kind of child. The level check below
+        // never looked at the destination, so a conference A1 admin created
+        // churches in conference A2 and in another union.
+        const { field, parentType, level } = CREATED_UNDER[targetEntityType];
+        const parentId = String(req.body[field]);
+        if (!isObjectIdHex(parentId)) {
+          return res.status(400).json({ success: false, message: `Invalid ${field}` });
+        }
+
+        const parent = await hierarchicalAuthService.getEntity(parentType, parentId);
+        if (!parent || !parent.hierarchyPath) {
+          return res.status(404).json({ success: false, message: `${parentType} not found` });
+        }
+
+        const canCreate = await hierarchicalAuthService.canUserCreateUnder(
+          user,
+          parent.hierarchyPath,
+          level
+        );
+        if (!canCreate) {
+          return res.status(403).json({
+            success: false,
+            message: `Insufficient permissions to create a ${targetEntityType} there`,
+          });
+        }
       } else if (requiredAction === 'create') {
+        // No parent named (a team defaults to the user's own church in the route).
         // getEntityCreationLevel returns the level of the parent that creates the
         // entity — 'team: 2' means a church (level 2) creates teams. So the test
         // is `userLevel > requiredLevel`, not `>=`. With `>=` a role was refused
@@ -106,63 +152,6 @@ const authorizeHierarchical = (requiredAction, targetEntityType) => {
         success: false,
         message: 'Hierarchical authorization error',
         error: error.message,
-      });
-    }
-  };
-};
-
-/**
- * authorizeTeamAccess
- */
-const authorizeTeamAccess = (requiredAction = 'read') => {
-  return async (req, res, next) => {
-    try {
-      if (!req.user) {
-        return res.status(401).json({
-          success: false,
-          message: 'Authentication required',
-        });
-      }
-
-      const teamId =
-        req.headers['x-team-id'] || req.params.teamId || req.body.teamId;
-
-      if (!teamId) {
-        return res.status(400).json({
-          success: false,
-          message: 'Team context required',
-        });
-      }
-
-      const team = await hierarchicalAuthService.getEntity('team', teamId);
-
-      if (!team) {
-        return res.status(404).json({
-          success: false,
-          message: 'Team not found',
-        });
-      }
-
-      const canAccess = await hierarchicalAuthService.canUserManageEntity(
-        req.user,
-        team.hierarchyPath,
-        requiredAction
-      );
-
-      if (!canAccess) {
-        return res.status(403).json({
-          success: false,
-          message: `Insufficient permissions for ${requiredAction} on team`,
-        });
-      }
-
-      req.teamContext = team;
-      next();
-    } catch (error) {
-      return res.status(500).json({
-        success: false,
-        message: 'Team authorization error',
-        err: error.message,
       });
     }
   };
@@ -230,6 +219,5 @@ const authorizeServiceAccess = (requiredAction = 'read') => {
 
 module.exports = {
   authorizeHierarchical,
-  authorizeTeamAccess,
   authorizeServiceAccess,
 };
