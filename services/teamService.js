@@ -425,12 +425,11 @@ class TeamService {
       throw new Error('User not found');
     }
 
-    const assignment = user.teamAssignments.find(
-      (a) => a.teamId.toString() === teamId
-    );
-
+    // Only an active membership's role changes. Any row matched, so a pending
+    // invitee was made the team's leader before they had accepted.
+    const assignment = activeMembership(user, teamId);
     if (!assignment) {
-      throw new Error('User is not a member of this team');
+      throw new Error('User is not an active member of this team');
     }
 
     // Update role

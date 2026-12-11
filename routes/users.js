@@ -16,6 +16,7 @@ const secureQueryBuilder = require('../utils/secureQueryBuilder');
 const { AppError } = require('../middleware/errorHandler');
 const { isObjectIdHex } = require('../utils/objectId');
 const { validatePassword } = require('../config/security');
+const { TEAM_ROLES, activeMembersOf } = require('../utils/teamRoles');
 
 const router = express.Router();
 
@@ -1306,7 +1307,7 @@ router.get(
       .withMessage('Skip must be a non-negative integer'),
     query('role')
       .optional()
-      .isIn(['leader', 'member', 'communications'])
+      .isIn(TEAM_ROLES)
       .withMessage('Invalid team role'),
   ],
   async (req, res) => {
@@ -1352,11 +1353,7 @@ router.get(
         });
       }
 
-      // Build query for team members
-      const query = { 'teamAssignments.teamId': teamId };
-      if (role) {
-        query['teamAssignments.role'] = role;
-      }
+      const query = activeMembersOf(teamId, role);
 
       const users = await User.find(query)
         .populate({

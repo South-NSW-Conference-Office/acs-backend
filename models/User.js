@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { TEAM_ROLES } = require('../utils/teamRoles');
 
 // Enhanced team assignment schema - now the primary assignment method
 const teamAssignmentSchema = new mongoose.Schema({
@@ -10,7 +11,7 @@ const teamAssignmentSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['leader', 'coordinator', 'member'],
+    enum: TEAM_ROLES,
     default: 'member',
     required: true,
   },

@@ -3,6 +3,13 @@ const router = express.Router();
 const mongoose = require('mongoose');
 const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
 const { isObjectIdHex } = require('../utils/objectId');
+const { TEAM_ROLES } = require('../utils/teamRoles');
+
+const invalidTeamRole = (res) =>
+  res.status(400).json({
+    success: false,
+    message: `Invalid team role. Must be one of: ${TEAM_ROLES.join(', ')}`,
+  });
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {
@@ -353,8 +360,8 @@ router.put(
   }
 );
 
-// Add team member. No checkRoleQuota: body.role is a team role word ('member',
-// 'leader'), not a Role document, so the quota lookup refused every add.
+// Add team member. body.role is a team role word, not a Role document: team
+// roles carry no quota.
 router.post(
   '/:teamId/members',
   authenticateToken,
@@ -371,6 +378,7 @@ router.post(
           message: 'User ID is required',
         });
       }
+      if (!TEAM_ROLES.includes(role)) return invalidTeamRole(res);
 
       const result = await TeamService.addTeamMember(
         teamId,
@@ -410,6 +418,7 @@ router.put(
           message: 'New role is required',
         });
       }
+      if (!TEAM_ROLES.includes(role)) return invalidTeamRole(res);
 
       const result = await TeamService.updateMemberRole(
         teamId,
@@ -491,7 +500,7 @@ router.get(
         success: true,
         data: members,
         meta: {
-          total: team.memberCount,
+          total: await team.countMembers(role),
           limit: parseInt(limit),
           skip: parseInt(skip),
         },
@@ -547,7 +556,7 @@ router.delete(
       // explicitly here to keep users' teamAssignments consistent.
       const User = mongoose.model('User');
       await User.updateMany(
-        { 'teamAssignments.teamId': teamId },
+        { teamAssignments: { $elemMatch: { teamId } } },
         { $pull: { teamAssignments: { teamId: teamId } } }
       );
 
