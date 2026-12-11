@@ -126,9 +126,10 @@ roleSchema.pre('save', function (next) {
   next();
 });
 
-// Static method to create HIERARCHICAL system roles
-roleSchema.statics.createSystemRoles = async function () {
-  const systemRoles = [
+// The definition of each system role: createSystemRoles writes them on every
+// boot, and resetSystemRole writes one back. A fresh copy each call.
+function systemRoleDefinitions() {
+  return [
     // LEVEL 0: SUPER ADMIN
     {
       name: 'super_admin',
@@ -368,13 +369,24 @@ roleSchema.statics.createSystemRoles = async function () {
       isSystem: true,
     },
   ];
+}
 
-  for (const roleData of systemRoles) {
+// Static method to create HIERARCHICAL system roles
+roleSchema.statics.createSystemRoles = async function () {
+  for (const roleData of systemRoleDefinitions()) {
     await this.findOneAndUpdate({ name: roleData.name }, roleData, {
       upsert: true,
       new: true,
     });
   }
+};
+
+// Puts the system role `name` back to its definition, switched on (POST
+// /api/roles/:id/reset). Null when no system role has that name.
+roleSchema.statics.resetSystemRole = function (name) {
+  const definition = systemRoleDefinitions().find((role) => role.name === name);
+  if (!definition) return null;
+  return this.findOneAndUpdate({ name }, { ...definition, isActive: true }, { new: true });
 };
 
 // NEW: Check if role can manage a specific hierarchy level

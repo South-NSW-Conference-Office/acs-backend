@@ -42,8 +42,11 @@ router.post('/:id/reset', authorize('*'), async (req, res) => {
       });
     }
 
-    // Only allow resetting system roles
-    if (!role.isSystem) {
+    // Only a system role has a definition to go back to: the one
+    // createSystemRoles seeds. This read Role.defaultRoles, which does not
+    // exist, so every reset answered 500.
+    const reset = role.isSystem ? await Role.resetSystemRole(role.name) : null;
+    if (!reset) {
       return res.status(400).json({
         success: false,
         message: 'Cannot reset non-system roles',
@@ -51,46 +54,12 @@ router.post('/:id/reset', authorize('*'), async (req, res) => {
       });
     }
 
-    // Find the original role definition by name
-    const originalRoleDefinition = Role.defaultRoles.find(
-      (def) => def.name === role.name
-    );
-    if (!originalRoleDefinition) {
-      return res.status(404).json({
-        success: false,
-        message: 'Original role definition not found',
-        error: 'Cannot find default definition for this system role',
-      });
-    }
-
-    // Reset role to original definition (excluding _id, createdAt, updatedAt)
-    const resetData = {
-      name: originalRoleDefinition.name,
-      displayName: originalRoleDefinition.displayName,
-      level: originalRoleDefinition.level,
-      hierarchyLevel: originalRoleDefinition.hierarchyLevel,
-      canManage: originalRoleDefinition.canManage,
-      permissions: originalRoleDefinition.permissions,
-      description: originalRoleDefinition.description,
-      roleCategory: originalRoleDefinition.roleCategory,
-      quotaLimits: originalRoleDefinition.quotaLimits,
-      isSystem: originalRoleDefinition.isSystem,
-      isActive: true, // Ensure role is active after reset
-    };
-
-    Object.assign(role, resetData);
-    await role.save();
-
-    // Log system role reset
-    // System role reset to defaults by super admin
-
-    // Add warning header
     res.set('X-System-Role-Reset', 'true');
 
     res.json({
       success: true,
       message: 'System role reset to default configuration',
-      data: role,
+      data: reset,
     });
   } catch (error) {
     res.status(500).json({
