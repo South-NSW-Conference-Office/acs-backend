@@ -74,11 +74,6 @@
       "count": 1
     }
   },
-  "routes/users.js": {
-    "acs/no-user-organizations": {
-      "count": 3
-    }
-  },
   "services/serviceTypeService.js": {
     "acs/mongoose-paths": {
       "count": 8
