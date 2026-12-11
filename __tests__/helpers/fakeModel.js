@@ -96,18 +96,35 @@ function fakeModel(initialDocs = [], refs = {}) {
   return model;
 }
 
+// Replaces the id at `parts` (a dotted path, which may pass through arrays,
+// like 'churchAssignments.role') with the document it names.
+function replaceRef(holder, parts, resolve) {
+  const [head, ...rest] = parts;
+  const value = holder[head];
+  if (value == null) return;
+  const step = (item) => {
+    if (rest.length === 0) return resolve(item);
+    const copy = { ...item };
+    replaceRef(copy, rest, resolve);
+    return copy;
+  };
+  holder[head] = Array.isArray(value) ? value.map(step) : step(value);
+}
+
 function populateInto(model, doc, arg) {
   const path = typeof arg === 'string' ? arg : arg.path;
   for (const name of path.split(/\s+/).filter(Boolean)) {
     const target = model.refs[name];
-    if (!target || doc[name] == null) continue;
-    const found = target.docs.find((d) => sameId(d, doc[name]));
-    if (!found) continue;
-    const populated = { ...found };
-    if (typeof arg === 'object' && arg.populate) {
-      populateInto(target, populated, arg.populate);
-    }
-    doc[name] = populated;
+    if (!target) continue;
+    replaceRef(doc, name.split('.'), (id) => {
+      const found = target.docs.find((d) => sameId(d, id));
+      if (!found) return id;
+      const populated = { ...found };
+      if (typeof arg === 'object' && arg.populate) {
+        populateInto(target, populated, arg.populate);
+      }
+      return populated;
+    });
   }
 }
 
