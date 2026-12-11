@@ -1,4 +1,5 @@
 const express = require('express');
+const authorizationService = require('../services/authorizationService');
 const crypto = require('crypto');
 const { body, validationResult } = require('express-validator');
 const User = require('../models/User');
@@ -403,7 +404,7 @@ router.post(
       let role = null;
 
       // Check if user is a super admin (by isSuperAdmin flag)
-      if (user.isSuperAdmin === true) {
+      if (authorizationService.isSuperAdmin(user)) {
         // Super admins get wildcard permissions regardless of organization assignments
         permissions = ['*'];
         role = {
@@ -492,7 +493,7 @@ router.get('/is-auth', authenticateToken, async (req, res) => {
     let role = null;
 
     // Check if user is a super admin (by isSuperAdmin flag)
-    if (user.isSuperAdmin === true) {
+    if (authorizationService.isSuperAdmin(user)) {
       // Super admins get wildcard permissions regardless of organization assignments
       permissions = ['*'];
       role = {
@@ -889,7 +890,9 @@ router.get('/is-auth-hierarchical', authenticateToken, async (req, res) => {
     let permissions = [];
     let role = null;
 
-    if (hierarchyLevel === 0) {
+    // Not `hierarchyLevel === 0`: union_admin is level 0 too, and was shown as
+    // Super Administrator with every permission.
+    if (authorizationService.isSuperAdmin(user)) {
       // Super Admin
       permissions = ['*'];
       role = {
@@ -991,7 +994,6 @@ router.post(
       }
 
       const { organizationId } = req.body;
-      const authorizationService = require('../services/authorizationService');
 
       const hasAccess = await authorizationService.validateOrganizationAccess(
         req.user,

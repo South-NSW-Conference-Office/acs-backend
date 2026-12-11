@@ -1,4 +1,5 @@
 const express = require('express');
+const authorizationService = require('../services/authorizationService');
 const router = express.Router();
 const { isObjectIdHex } = require('../utils/objectId');
 const Service = require('../models/Service');
@@ -42,7 +43,7 @@ router.use(authenticateToken);
 router.get('/permissions', async (req, res) => {
   try {
     // For super admin, give full permissions
-    if (req.user.isSuperAdmin) {
+    if (authorizationService.isSuperAdmin(req.user)) {
       return res.json({
         success: true,
         permissions: {
@@ -143,7 +144,7 @@ router.get('/', async (req, res) => {
     } = req.query;
 
     // Check if user is super admin
-    const isSuperAdmin = req.user.isSuperAdmin;
+    const isSuperAdmin = authorizationService.isSuperAdmin(req.user);
 
     const query = await getServiceScopeQuery(req.user);
 
@@ -342,7 +343,7 @@ router.get('/types', async (req, res) => {
 router.get('/organizations', async (req, res) => {
   try {
     const Team = require('../models/Team');
-    const teams = req.user.isSuperAdmin
+    const teams = authorizationService.isSuperAdmin(req.user)
       ? await Team.find({ isActive: true }).select('name category').limit(50)
       : await getManageableTeams(req.user);
 

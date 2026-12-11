@@ -3,11 +3,10 @@ const router = express.Router();
 const { isObjectIdHex } = require('../utils/objectId');
 const Service = require('../models/Service');
 // const Team = require('../models/Team');
+const { authenticateToken } = require('../middleware/auth');
 const {
-  authenticateToken,
   authorizeHierarchical,
   authorizeServiceAccess,
-  // requireSuperAdmin
 } = require('../middleware/hierarchicalAuth');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');

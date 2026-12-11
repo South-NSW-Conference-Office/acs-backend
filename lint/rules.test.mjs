@@ -131,3 +131,82 @@ run(
     [model('User') + "User.findById(id).populate({ path: 'teamAssignments.teamId', populate: { path: 'organizationId', select: 'name type' } });", 1],
   ]
 );
+
+run(
+  'super-admin-via-service',
+  [
+    'if (authorizationService.isSuperAdmin(req.user)) next();',
+    'const isSuperAdmin = authorizationService.isSuperAdmin(user);',
+    // Managing the stored flag itself.
+    'if (authorizationService.hasSuperAdminFlag(user)) return; user.isSuperAdmin = true;',
+    'delete updates.isSuperAdmin;',
+    'User.countDocuments({ isSuperAdmin: true }); res.json({ isSuperAdmin: false });',
+    // Naming the role, not deciding who holds it.
+    "Role.findOne({ name: 'super_admin' }); res.json({ role: { id: 'super_admin', name: 'super_admin' } });",
+    'const isSystem = role.isSystem || authorizationService.isSuperAdminRole(role);',
+    // Levels other than 0, and a 0 that is not a level.
+    'if (userLevel > requiredLevel) return; if (count === 0) return;',
+  ],
+  [
+    // routes/superAdmin.js, routes/media.js, middleware/auth.js before the fix
+    ['if (!req.user || !req.user.isSuperAdmin) return res.status(403).end();', 1],
+    ['const isCurrentUserSuperAdmin = req.user.isSuperAdmin === true;', 1],
+    ['const hasSuperAdminRole = req.user.isSuperAdmin;', 1],
+    // Other spellings of the same read.
+    ["if (user['isSuperAdmin']) {}", 1],
+    ['if (user[`isSuperAdmin`]) {}', 1],
+    ['const { isSuperAdmin } = req.user;', 1],
+    ['const canManage = ({ isSuperAdmin }) => Boolean(isSuperAdmin);', 1],
+    ['const { user: { isSuperAdmin } } = req;', 1],
+    ['if (req.user?.isSuperAdmin) {}', 1],
+    ['req.user.isSuperAdmin?.();', 1],
+    ["if (req.user.get('isSuperAdmin')) {}", 1],
+    ['const ok = !!admin.isSuperAdmin || admin.isSuperAdmin == true;', 2],
+    // services/hierarchicalAuthService.js and routes/users.js before the fix
+    ["if (roleName === 'super_admin') return 0;", 1],
+    ["const higher = user.organizations?.some((org) => org.role?.name === 'super_admin');", 1],
+    ["assignments.some(({ role }) => role?.name === 'super_admin');", 1],
+    ["if (['super_admin'].includes(a.role?.name)) {}", 1],
+    ["switch (assignment.role.name) { case 'super_admin': break; }", 1],
+    // middleware/hierarchicalAuth.js requireSuperAdmin and routes/auth.js before the fix:
+    // union_admin is level 0 too.
+    ['if (userLevel !== 0) return res.status(403).end();', 1],
+    ['if (hierarchyLevel === 0) { permissions = ["*"]; }', 1],
+    ['async function gate(req, next) { if (await hierarchicalAuthService.getUserHighestLevel(req.user) === 0) next(); }', 1],
+    ['if (level > 0 && userPath) query.hierarchyPath = userPath;', 1],
+  ]
+);
+
+run(
+  'auth-middleware-from-auth-js',
+  [
+    "const { authenticateToken, requireSuperAdmin } = require('../middleware/auth');",
+    "const { authenticateToken } = require('../../middleware/auth.js');",
+    "const requireSuperAdmin = require('../middleware/auth').requireSuperAdmin;",
+    "const auth = require('../middleware/auth'); const requireSuperAdmin = auth.requireSuperAdmin; router.use(auth.authenticateToken);",
+    "const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');",
+    // Booleans and other helpers are not gates.
+    'const isSuperAdmin = authorizationService.isSuperAdmin(user); const logSuperAdminAction = async () => {};',
+  ],
+  [
+    // middleware/hierarchicalAuth.js and routes/superAdmin.js before the fix
+    ['const authenticateToken = async (req, res, next) => { next(); };', 1],
+    ['const requireSuperAdmin = async (req, res, next) => { if (req.userLevel !== 0) return res.status(403).end(); next(); };', 1],
+    ['async function requireSuperAdmin(req, res, next) { next(); }', 1],
+    ['const validateOrganizationContext = function (req, res, next) { next(); };', 1],
+    // routes/unions.js before the fix
+    ["const { authenticateToken, authorizeHierarchical, requireSuperAdmin } = require('../middleware/hierarchicalAuth');", 2],
+    ["const { authenticateToken: auth } = require('../middleware/hierarchicalAuth');", 1],
+    // Renamed gates and other ways to write a copy.
+    ['const requireSuperAdminRole = async (req, res, next) => next();', 1],
+    ['function ensureSuperAdmin(req, res, next) { next(); }', 1],
+    ['const isSuperAdmin = async (user) => (await hierarchicalAuthService.getUserHighestLevel(user)) === 0;', 1],
+    ['exports.requireSuperAdmin = async (req, res, next) => next();', 1],
+    ['module.exports = { authenticateToken: (req, res, next) => next() };', 1],
+    ['router.use(function requireSuperAdmin(req, res, next) { next(); });', 1],
+    ['class Gate { static authenticateToken(req, res, next) {} }', 1],
+    // Reaching the gate through another module's object.
+    ["const hierarchicalAuth = require('../middleware/hierarchicalAuth'); router.get('/x', hierarchicalAuth.requireSuperAdmin);", 1],
+    ["router.get('/x', require('../middleware/hierarchicalAuth').authenticateToken);", 1],
+  ]
+);

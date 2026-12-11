@@ -3,10 +3,8 @@ const { body, validationResult, query } = require('express-validator');
 const Church = require('../models/Church');
 const Conference = require('../models/Conference');
 const MediaFile = require('../models/MediaFile');
-const {
-  authenticateToken,
-  authorizeHierarchical,
-} = require('../middleware/hierarchicalAuth');
+const { authenticateToken } = require('../middleware/auth');
+const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const storageService = require('../services/storageService');

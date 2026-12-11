@@ -5,9 +5,10 @@ const Conference = require('../models/Conference');
 const Union = require('../models/Union');
 const {
   authenticateToken,
-  authorizeHierarchical,
   requireSuperAdmin,
-} = require('../middleware/hierarchicalAuth');
+} = require('../middleware/auth');
+const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
+const authorizationService = require('../services/authorizationService');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 
@@ -134,14 +135,11 @@ router.get(
       }
 
       // Filter based on user's hierarchy access
-      const userLevel = await hierarchicalAuthService.getUserHighestLevel(
-        req.user
-      );
       const userPath = await hierarchicalAuthService.getUserHierarchyPath(
         req.user
       );
 
-      if (userLevel > 0 && userPath) {
+      if (!authorizationService.isSuperAdmin(req.user) && userPath) {
         // Non-super admin users can only see conferences in their subtree
         query.hierarchyPath = { $regex: `^${userPath}` };
       }

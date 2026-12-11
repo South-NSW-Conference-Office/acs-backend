@@ -1087,7 +1087,7 @@ router.get(
       }
 
       // Check if user is super admin
-      if (user.isSuperAdmin) {
+      if (authorizationService.isSuperAdmin(user)) {
         return res.json({
           role: {
             id: 'super_admin',
@@ -1134,7 +1134,7 @@ router.delete('/:userId', authorize('users.delete'), async (req, res) => {
       });
     }
 
-    // Find user, with the roles isSuperAdmin reads
+    // Find user. Roles are populated so a super admin by role assignment counts.
     const user = await User.findById(userId).populate(
       'unionAssignments.role conferenceAssignments.role churchAssignments.role'
     );
@@ -1153,13 +1153,14 @@ router.delete('/:userId', authorize('users.delete'), async (req, res) => {
       });
     }
 
-    // Only a super admin may delete a super admin. This used to look for the
-    // super_admin role in user.organizations, a field the User schema no longer
-    // has, so it never refused anyone.
-    if (
+    // Prevent deletion of users with higher-level roles. This read the removed
+    // `organizations` field, so it never fired and anyone with users.delete
+    // could delete a super admin.
+    const userHasHigherRole =
       authorizationService.isSuperAdmin(user) &&
-      !authorizationService.isSuperAdmin(req.user)
-    ) {
+      !authorizationService.isSuperAdmin(req.user);
+
+    if (userHasHigherRole) {
       return res.status(403).json({
         success: false,
         message: 'Cannot delete users with higher-level roles',
