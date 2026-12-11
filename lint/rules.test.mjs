@@ -98,6 +98,7 @@ run(
 );
 
 const TEAM = "const Team = require('../models/Team');\n";
+const model = (name) => `const ${name} = require('../models/${name}');\n`;
 run(
   'mongoose-paths',
   [
@@ -107,10 +108,26 @@ run(
     TEAM + "Team.findOne(q).select('-hierarchyPath +settings.visibility banner.url');",
     // Not a query on a known model: nothing to check.
     "user.populate('anything'); Unknown.find().select('whatever');",
+    // 7663391: a loaded document's populate is checked against its model.
+    model('PageContent') + "async function f(id) { const page = await PageContent.findById(id); await page.populate('createdBy', 'name email'); }",
+    model('Story') + "async function f(data) { const story = new Story(data); await story.populate({ path: 'service', select: 'name teamId', populate: { path: 'teamId', select: 'name' } }); }",
+    // A reassigned variable could hold anything: not checked.
+    model('PageContent') + "async function f(id, other) { let page = await PageContent.findById(id); page = other; await page.populate('anything'); }",
+    // Nested populates are checked against the model the outer path refers to.
+    model('User') + "User.findById(id).populate({ path: 'teamAssignments.teamId', populate: { path: 'churchId', select: 'name' } });",
   ],
   [
     [TEAM + "Team.find({}).populate('churchId', 'name').select('name description churchId members services coverImage profileImage createdAt');", 3],
     [TEAM + "Team.findById(id).populate('churchId', 'name').populate('members.userId', 'name email');", 1],
     [TEAM + "Team.findById(id).populate({ path: 'leaderId', select: 'firstName lastName' });", 2],
+    // 7663391 routes/admin/page-content.js
+    [model('PageContent') + "async function f(id) { const page = await PageContent.findById(id); await page.populate('createdBy', 'firstName lastName email'); }", 2],
+    // The removed routes/services.js: Story has no teamId.
+    [model('Story') + "async function f(data) { const story = new Story(data); await story.populate('teamId', 'name category'); }", 1],
+    // routes/admin-volunteer-opportunities.js before cdbaa6a
+    [model('VolunteerRole') + "async function f(id) { const opportunity = await VolunteerRole.findById(id).populate('service'); await opportunity.populate('organization', 'name type'); }", 1],
+    [model('VolunteerRole') + "VolunteerRole.find(q).populate({ path: 'service', select: 'name type organization', populate: { path: 'organization', select: 'name type' } });", 2],
+    // c4c5f8e routes/users.js: Team has no organizationId.
+    [model('User') + "User.findById(id).populate({ path: 'teamAssignments.teamId', populate: { path: 'organizationId', select: 'name type' } });", 1],
   ]
 );
