@@ -226,10 +226,15 @@ teamSchema.methods.removeMember = async function (userId) {
 
   if (!user) throw new Error('User not found');
 
-  // Remove team assignment from user
+  // Remove team assignment from user. Someone who is not in the team is not the
+  // team's to touch: this answered with any user's record.
+  const before = user.teamAssignments.length;
   user.teamAssignments = user.teamAssignments.filter(
     (assignment) => assignment.teamId.toString() !== this._id.toString()
   );
+  if (user.teamAssignments.length === before) {
+    throw new Error('User is not a member of this team');
+  }
 
   await user.save();
 

@@ -106,6 +106,15 @@ class UserService {
         churchAssignments: processedChurchAssignments,
       };
 
+      // Created without a role: it is its creator's until it has one.
+      const hasRole = [
+        validatedTeamAssignments,
+        processedUnionAssignments,
+        processedConferenceAssignments,
+        processedChurchAssignments,
+      ].some((list) => list.length > 0);
+      if (!hasRole) userFields.unassignedBy = createdBy;
+
       // Only add password if provided (for users who need to set it later)
       if (password) {
         userFields.password = password;

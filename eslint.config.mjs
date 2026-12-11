@@ -49,4 +49,9 @@ export default [
     files: ['security/attacks/**'],
     rules: { 'no-console': 'off', 'acs/super-admin-via-service': 'off' },
   },
+  // Team.addMember is the primitive; whoever calls it checks canAddToTeam. Fixtures plant rows.
+  {
+    files: ['models/**', '__tests__/**', 'security/attacks/**'],
+    rules: { 'acs/team-row-needs-can-add-to-team': 'off' },
+  },
 ];

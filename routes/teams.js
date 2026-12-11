@@ -290,6 +290,17 @@ router.post(
         });
       }
 
+      // The leader joins the team, so the same rule as adding a member.
+      if (leaderId) {
+        const leader = await authorizationService.findUserForAuthority(leaderId);
+        if (!authorizationService.canAddToTeam(req.user, leader, church)) {
+          return res.status(403).json({
+            success: false,
+            message: 'You cannot add this user to the team',
+          });
+        }
+      }
+
       // Create team with church binding
       const team = await Team.createTeam({
         name,
