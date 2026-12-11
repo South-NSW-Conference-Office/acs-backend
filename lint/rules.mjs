@@ -72,6 +72,30 @@ const noUserOrganizations = {
   },
 };
 
+// routes/roles.js decided "super admin" from user.permissions?.includes('*'). Users
+// have no permissions field, so the check was always false: any roles.update
+// holder could switch off a system role, and super admins could edit nothing
+// else on one. routes/permissions.js hid the system permissions the same way.
+const noUserPermissions = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-roles)', 'Users have no permissions field.'),
+    messages: {
+      read: "Users have no `permissions` field, so this is always undefined. Use authorizationService.isSuperAdmin(user) for super admins, and req.userPermissions (set by authorize()) for the caller's permissions.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      MemberExpression(node) {
+        if (propertyName(node) === 'permissions' && looksLikeUser(node.object)) {
+          context.report({ node, messageId: 'read' });
+        }
+      },
+    };
+  },
+};
+
 const noObjectIdIsValid = {
   meta: {
     type: 'problem',
@@ -732,6 +756,7 @@ export const plugin = {
     'hierarchical-auth-reads-param': hierarchicalAuthReadsParam,
     'no-context-header': noContextHeader,
     'level-default-nullish': levelDefaultNullish,
+    'no-user-permissions': noUserPermissions,
   },
 };
 

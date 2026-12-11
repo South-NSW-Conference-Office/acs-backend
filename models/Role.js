@@ -377,46 +377,6 @@ roleSchema.statics.createSystemRoles = async function () {
   }
 };
 
-// Method to check if user has permission
-roleSchema.methods.hasPermission = function (requiredPermission) {
-  if (
-    !this.permissions ||
-    !Array.isArray(this.permissions) ||
-    this.permissions.length === 0
-  ) {
-    return false;
-  }
-
-  // Check for wildcard permissions
-  if (this.permissions.includes('*') || this.permissions.includes('all')) {
-    return true;
-  }
-
-  // Check exact match
-  if (this.permissions.includes(requiredPermission)) {
-    return true;
-  }
-
-  // Check resource wildcard (e.g., 'users.*' matches 'users.create')
-  const [resource, action] = requiredPermission.split('.');
-  if (this.permissions.includes(`${resource}.*`)) {
-    return true;
-  }
-
-  // Check for scoped permissions (e.g., 'churches.create:subordinate' matches 'churches.create')
-  const matchesScoped = this.permissions.some((permission) => {
-    const [permResource, permActionWithScope] = permission.split('.');
-    if (!permActionWithScope || !permActionWithScope.includes(':')) {
-      return false;
-    }
-
-    const [permAction] = permActionWithScope.split(':');
-    return permResource === resource && permAction === action;
-  });
-
-  return matchesScoped;
-};
-
 // NEW: Check if role can manage a specific hierarchy level
 roleSchema.methods.canManageLevel = function (targetLevel) {
   return this.canManage.includes(targetLevel);

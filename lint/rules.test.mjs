@@ -327,3 +327,19 @@ run(
     ['const hierarchyLevel = assignment.role.hierarchyLevel || 4; const lvl = userLevel || 3;', 2],
   ]
 );
+
+run(
+  'no-user-permissions',
+  [
+    // pending (fix/rbac-roles) routes/roles.js, routes/permissions.js
+    'if (!authorizationService.isSuperAdmin(req.user)) { return deny(); }',
+    // The caller's permissions from authorize(), a team's, a role's: all real.
+    "const ok = req.userPermissions.permissions.includes('users.manage') || teamPermissions.permissions.length || assignment.role.permissions;",
+  ],
+  [
+    // routes/roles.js before the fix
+    ["const { user } = req; const isSuperAdmin = user.permissions?.includes('*') || user.permissions?.includes('all');", 2],
+    // routes/permissions.js before the fix
+    ["const isSuperAdmin = req.user.permissions && req.user.permissions.includes('*');", 2],
+  ]
+);

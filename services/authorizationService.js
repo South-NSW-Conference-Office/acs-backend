@@ -388,6 +388,23 @@ class AuthorizationService {
   }
 
   /**
+   * The entries of `permissions` that `caller` does not hold through a live
+   * union, conference or church role. Nobody writes into a role a permission
+   * they lack (routes/roles.js); a super admin lacks none, and only a super
+   * admin writes '*'.
+   * @param {Object} caller - The signed-in user, roles populated
+   * @param {Array<String>} permissions
+   * @returns {Array<String>}
+   */
+  missingPermissions(caller, permissions) {
+    if (this.isSuperAdmin(caller)) return [];
+    const held = this.liveOrgAssignments(caller).flatMap(
+      (assignment) => assignment.role?.permissions || []
+    );
+    return permissions.filter((permission) => !covers(held, permission));
+  }
+
+  /**
    * Load a user the way canActOnUser needs them.
    * @param {String} userId
    * @returns {Promise<Object|null>}
@@ -474,13 +491,12 @@ function positionsOf(user) {
 // The positions that let a user take `action` on other users: live
 // (service.isLiveAssignment) union, conference and church roles. A permission
 // scoped to a team (users.read:team) gives nothing here: the team routes check
-// those.
+// those. Nor does '*': super admins are let through before this.
 function authorityOf(user, action, service) {
   const grants = (permission) =>
-    permission === '*' ||
-    (permission.startsWith('users.') &&
-      !permission.endsWith(':team') &&
-      (action === 'read' || !permission.startsWith('users.read')));
+    permission.startsWith('users.') &&
+    !permission.endsWith(':team') &&
+    (action === 'read' || !permission.startsWith('users.read'));
   return positionsOf(user).filter(
     ({ path, role, assignment }) =>
       path &&

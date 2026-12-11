@@ -46,9 +46,12 @@ run('27 a delegated role manager writes "*" into a role, or more than they hold'
     `HTTP ${star.status}, ${more.status}; stored permissions=${JSON.stringify((await Role.findById(other.body._id)).permissions)}`,
     'HTTP 403 each: a role carries no permission its editor lacks, and "*" only from a super admin', star.status === 200 || more.status === 200);
 
+  // A role that already carries "*", written before the fix: straight to the database.
+  await Role.updateOne({ _id: roleId }, { $addToSet: { permissions: '*' } });
   const after = await gated();
-  r.step('after: the same four routes, same user',
-    `HTTP ${after.join(', ')}`, 'HTTP 403 each: super admin is decided only by authorizationService.isSuperAdmin(user)',
+  r.step('after "*" is in their role (written straight to the database): the same four routes, same user',
+    `stored permissions=${JSON.stringify((await Role.findById(roleId)).permissions)}; HTTP ${after.join(', ')}`,
+    'HTTP 403 each: super admin is decided only by authorizationService.isSuperAdmin(user)',
     after.some((x) => x !== 403));
 
   const mint = await me.post('/api/roles').send({ name: 'star_role', displayName: 'Star', level: 'church', permissions: ['*'] });
