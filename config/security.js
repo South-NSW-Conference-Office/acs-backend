@@ -1,8 +1,3 @@
-const {
-  authenticateToken,
-  authorize,
-  validateOrganizationContext,
-} = require('../middleware/auth');
 const { auditLogMiddleware } = require('../middleware/auditLog');
 const { applyRateLimiters } = require('../middleware/rateLimiter');
 
@@ -123,22 +118,6 @@ function applySecurityMiddleware(app) {
 }
 
 /**
- * Secure route wrapper
- * Combines authentication, authorization, and organization validation
- * @param {String} permission - Required permission
- * @returns {Array} - Array of middleware functions
- */
-function secureRoute(permission) {
-  const middlewares = [authenticateToken, validateOrganizationContext];
-
-  if (permission) {
-    middlewares.push(authorize(permission));
-  }
-
-  return middlewares;
-}
-
-/**
  * Password validation helper
  * @param {String} password - Password to validate
  * @returns {Object} - Validation result
@@ -214,7 +193,6 @@ function getSecurityStatus() {
 module.exports = {
   securityConfig,
   applySecurityMiddleware,
-  secureRoute,
   validatePassword,
   getSecurityStatus,
 };

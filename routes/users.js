@@ -6,16 +6,13 @@ const Union = require('../models/Union');
 const Conference = require('../models/Conference');
 const Church = require('../models/Church');
 const UserService = require('../services/userService');
-const {
-  authenticateToken,
-  authorize,
-  validateOrganizationContext,
-} = require('../middleware/auth');
+const { authenticateToken, authorize } = require('../middleware/auth');
 const authorizationService = require('../services/authorizationService');
 const secureQueryBuilder = require('../utils/secureQueryBuilder');
 const { AppError } = require('../middleware/errorHandler');
 const { isObjectIdHex } = require('../utils/objectId');
 const { validatePassword } = require('../config/security');
+const { TEAM_ROLES, activeMembersOf } = require('../utils/teamRoles');
 
 const router = express.Router();
 
@@ -172,7 +169,6 @@ async function deriveHierarchicalAssignments(user) {
 
 // Apply authentication to all routes
 router.use(authenticateToken);
-router.use(validateOrganizationContext);
 
 // GET /api/users - Get all users with pagination
 router.get(
@@ -1166,8 +1162,7 @@ router.get(
       }
 
       const { userId } = req.params;
-      const organizationId =
-        req.query.organizationId || req.headers['x-organization-id'];
+      const { organizationId } = req.query;
 
       if (!organizationId) {
         return res.status(400).json({
@@ -1306,7 +1301,7 @@ router.get(
       .withMessage('Skip must be a non-negative integer'),
     query('role')
       .optional()
-      .isIn(['leader', 'member', 'communications'])
+      .isIn(TEAM_ROLES)
       .withMessage('Invalid team role'),
   ],
   async (req, res) => {
@@ -1352,11 +1347,7 @@ router.get(
         });
       }
 
-      // Build query for team members
-      const query = { 'teamAssignments.teamId': teamId };
-      if (role) {
-        query['teamAssignments.role'] = role;
-      }
+      const query = activeMembersOf(teamId, role);
 
       const users = await User.find(query)
         .populate({

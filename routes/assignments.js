@@ -5,9 +5,20 @@ const authorizationService = require('../services/authorizationService');
 const Team = require('../models/Team');
 const { authenticateToken } = require('../middleware/auth');
 const { NotFoundError } = require('../middleware/errorHandler');
+const { TEAM_ROLES } = require('../utils/teamRoles');
 
 // Middleware to ensure user is authenticated
 router.use(authenticateToken);
+
+// Whether the caller may read this user (authorizationService.canActOnUser),
+// as GET /api/users/:id decides. These routes called canAccessUser, which does
+// not exist, so they answered 500 for everyone.
+const mayRead = async (caller, userId) =>
+  authorizationService.canActOnUser(
+    caller,
+    await authorizationService.findUserForAuthority(userId),
+    'read'
+  );
 
 /**
  * @route   POST /api/assignments/assign
@@ -27,11 +38,10 @@ router.post('/assign', async (req, res, next) => {
     }
 
     // Validate role
-    const validRoles = ['leader', 'coordinator', 'member'];
-    if (!validRoles.includes(role)) {
+    if (!TEAM_ROLES.includes(role)) {
       return res.status(400).json({
         success: false,
-        error: 'Invalid role. Must be: leader, coordinator, or member',
+        error: `Invalid role. Must be one of: ${TEAM_ROLES.join(', ')}`,
       });
     }
 
@@ -244,10 +254,7 @@ router.get('/user/:userId', async (req, res, next) => {
   try {
     const { userId } = req.params;
 
-    // Check if requesting user can access target user
-    const canAccess = await authorizationService.canAccessUser(req.user, userId);
-
-    if (!canAccess) {
+    if (!(await mayRead(req.user, userId))) {
       return res.status(403).json({
         success: false,
         error: 'Insufficient permissions to view user assignments',
@@ -276,10 +283,7 @@ router.get('/team-suggestions/:userId', async (req, res, next) => {
     const { userId } = req.params;
     const { limit = 10, includeCurrentTeams = false } = req.query;
 
-    // Check permission to view user
-    const canAccess = await authorizationService.canAccessUser(req.user, userId);
-
-    if (!canAccess) {
+    if (!(await mayRead(req.user, userId))) {
       return res.status(403).json({
         success: false,
         error:

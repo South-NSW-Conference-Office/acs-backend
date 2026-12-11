@@ -11,7 +11,8 @@ node security/attacks/03-nosql-injection-set-password.js
 ```
 
 Not part of `npm test`: jest tests use no database. `18-legit-admins-keep-their-powers.js` is the
-other way round: each check is a normal admin task that must keep working.
+other way round: each check is a normal admin task that must keep working. So are `20-` and
+`36-` to `38-`: admin tasks that answered 500, or listed, counted or offered the wrong things.
 
 The review's `15-public-site-logout-keeps-token-alive.js` is not here. It exercises the public
 site's and the admin panel's source, which live in other repositories.

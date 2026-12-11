@@ -92,6 +92,14 @@ describe('a role manager', () => {
     expect(stored(SYSTEM_ROLE).isActive).toBe(true);
   });
 
+  it('cannot mark a role they create as a system role', async () => {
+    // isSystem came from the body: a made-up role marked system could not be
+    // edited by other role managers, and reset refused it.
+    const made = await as(manager).post('/api/roles').send({ name: 'fake_system', displayName: 'Fake', level: 'church', permissions: ['roles.read'], isSystem: true });
+    expect(made.status).toBe(201);
+    expect(Role.docs.find((doc) => doc.name === 'fake_system').isSystem).not.toBe(true);
+  });
+
   it('still creates and edits roles with permissions they hold', async () => {
     const made = await as(manager).post('/api/roles').send({ name: 'reader', displayName: 'Reader', level: 'church', permissions: ['roles.read'] });
     const edit = await as(manager).put(`/api/roles/${HELPER_ROLE._id}`).send({ permissions: ['roles.read', 'users.manage:own'] });

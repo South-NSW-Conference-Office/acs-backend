@@ -274,7 +274,14 @@ router.get('/available-for-role', authorize('roles.read'), async (req, res) => {
         continue;
       }
 
-      filteredPermissions[categoryName] = data.permissions.map((perm) => ({
+      // Only what the caller may put in a role: POST and PUT /api/roles refuse
+      // the rest (missingPermissions), and this offered them anyway.
+      const offered = data.permissions.filter(
+        (perm) => authorizationService.missingPermissions(req.user, [perm.key]).length === 0
+      );
+      if (offered.length === 0) continue;
+
+      filteredPermissions[categoryName] = offered.map((perm) => ({
         key: perm.key,
         label: perm.label,
         description: perm.description,

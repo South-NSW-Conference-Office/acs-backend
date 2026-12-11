@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { activeMembersOf } = require('../utils/teamRoles');
 
 const teamSchema = new mongoose.Schema(
   {
@@ -178,6 +179,10 @@ teamSchema.virtual('members', {
 
 // Methods
 
+teamSchema.methods.countMembers = function (role) {
+  return mongoose.model('User').countDocuments(activeMembersOf(this._id, role));
+};
+
 teamSchema.methods.canUserJoin = function (user) {
   if (!this.isActive) return false;
 
@@ -210,11 +215,7 @@ teamSchema.methods.addMember = async function (
 
   await user.save();
 
-  // Update member count
-  this.memberCount = await User.countDocuments({
-    'teamAssignments.teamId': this._id,
-  });
-
+  this.memberCount = await this.countMembers();
   await this.save();
 
   return user;
@@ -238,31 +239,32 @@ teamSchema.methods.removeMember = async function (userId) {
 
   await user.save();
 
-  // Update member count
-  this.memberCount = await User.countDocuments({
-    'teamAssignments.teamId': this._id,
-  });
-
+  this.memberCount = await this.countMembers();
   await this.save();
 
   return user;
 };
 
+// The team's active members (holding `role`, if given). A pending invitation
+// is not a membership: the list and memberCount counted every row, and the role
+// filter could match a row in another team.
 teamSchema.methods.getMembers = async function (options = {}) {
   const { role, limit = 100, skip = 0 } = options;
 
-  const query = { 'teamAssignments.teamId': this._id };
-
-  if (role) {
-    query['teamAssignments.role'] = role;
-  }
-
   const User = mongoose.model('User');
-  return User.find(query)
+  const members = await User.find(activeMembersOf(this._id, role))
     .select('name email avatar teamAssignments')
     .limit(limit)
     .skip(skip)
     .lean();
+  // Each member carries their role on this team, not their rows in other teams.
+  const teamId = String(this._id);
+  return members.map(({ teamAssignments, ...member }) => ({
+    ...member,
+    teamRole: (teamAssignments || []).find(
+      (assignment) => String(assignment.teamId) === teamId && assignment.status === 'active'
+    )?.role,
+  }));
 };
 
 // Statics - HIERARCHICAL TEAM MANAGEMENT
@@ -513,7 +515,7 @@ teamSchema.pre('remove', async function (next) {
   // Remove all team assignments when team is deleted
   const User = mongoose.model('User');
   await User.updateMany(
-    { 'teamAssignments.teamId': this._id },
+    { teamAssignments: { $elemMatch: { teamId: this._id } } },
     { $pull: { teamAssignments: { teamId: this._id } } }
   );
   next();

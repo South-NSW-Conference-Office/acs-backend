@@ -42,8 +42,11 @@ router.post('/:id/reset', authorize('*'), async (req, res) => {
       });
     }
 
-    // Only allow resetting system roles
-    if (!role.isSystem) {
+    // Only a system role has a definition to go back to: the one
+    // createSystemRoles seeds. This read Role.defaultRoles, which does not
+    // exist, so every reset answered 500.
+    const reset = role.isSystem ? await Role.resetSystemRole(role.name) : null;
+    if (!reset) {
       return res.status(400).json({
         success: false,
         message: 'Cannot reset non-system roles',
@@ -51,46 +54,12 @@ router.post('/:id/reset', authorize('*'), async (req, res) => {
       });
     }
 
-    // Find the original role definition by name
-    const originalRoleDefinition = Role.defaultRoles.find(
-      (def) => def.name === role.name
-    );
-    if (!originalRoleDefinition) {
-      return res.status(404).json({
-        success: false,
-        message: 'Original role definition not found',
-        error: 'Cannot find default definition for this system role',
-      });
-    }
-
-    // Reset role to original definition (excluding _id, createdAt, updatedAt)
-    const resetData = {
-      name: originalRoleDefinition.name,
-      displayName: originalRoleDefinition.displayName,
-      level: originalRoleDefinition.level,
-      hierarchyLevel: originalRoleDefinition.hierarchyLevel,
-      canManage: originalRoleDefinition.canManage,
-      permissions: originalRoleDefinition.permissions,
-      description: originalRoleDefinition.description,
-      roleCategory: originalRoleDefinition.roleCategory,
-      quotaLimits: originalRoleDefinition.quotaLimits,
-      isSystem: originalRoleDefinition.isSystem,
-      isActive: true, // Ensure role is active after reset
-    };
-
-    Object.assign(role, resetData);
-    await role.save();
-
-    // Log system role reset
-    // System role reset to defaults by super admin
-
-    // Add warning header
     res.set('X-System-Role-Reset', 'true');
 
     res.json({
       success: true,
       message: 'System role reset to default configuration',
-      data: role,
+      data: reset,
     });
   } catch (error) {
     res.status(500).json({
@@ -219,10 +188,6 @@ router.post(
       .isArray()
       .withMessage('Permissions must be an array'),
     body('description').optional().isString().trim(),
-    body('isSystem')
-      .optional()
-      .isBoolean()
-      .withMessage('isSystem must be a boolean'),
   ],
   async (req, res) => {
     try {
@@ -235,8 +200,9 @@ router.post(
         });
       }
 
-      const { name, displayName, level, permissions, description, isSystem } =
-        req.body;
+      // isSystem is never taken from the body: system roles come only from the
+      // seeds (Role.createSystemRoles).
+      const { name, displayName, level, permissions, description } = req.body;
 
       const refusal = refuseMissing(req.user, permissions || []);
       if (refusal) return res.status(403).json(refusal);
@@ -257,7 +223,6 @@ router.post(
         level,
         permissions: permissions || [],
         description: description || '',
-        isSystem: isSystem || false,
       });
 
       await role.save();

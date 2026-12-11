@@ -244,7 +244,6 @@ run(
     ['const authenticateToken = async (req, res, next) => { next(); };', 1],
     ['const requireSuperAdmin = async (req, res, next) => { if (req.userLevel !== 0) return res.status(403).end(); next(); };', 1],
     ['async function requireSuperAdmin(req, res, next) { next(); }', 1],
-    ['const validateOrganizationContext = function (req, res, next) { next(); };', 1],
     // routes/unions.js before the fix
     ["const { authenticateToken, authorizeHierarchical, requireSuperAdmin } = require('../middleware/hierarchicalAuth');", 2],
     ["const { authenticateToken: auth } = require('../middleware/hierarchicalAuth');", 1],
@@ -298,7 +297,7 @@ run(
   'no-context-header',
   [
     'const teamId = req.params.teamId;',
-    "const organizationId = req.headers['x-organization-id']; const agent = req.get('User-Agent');",
+    "const agent = req.get('User-Agent'); const forwarded = req.headers['x-forwarded-for'];",
     "res.set('X-Team-Id', teamId);",
   ],
   [
@@ -306,6 +305,8 @@ run(
     ["const teamId = req.headers['x-team-id'] || req.params.teamId || req.body.teamId;", 1],
     ["req.unionId = req.headers['x-union-id'] || null; req.churchId = req.headers['X-Church-Id'];", 2],
     ["const conferenceId = req.get('X-Conference-Id'); const teamId = req.header('x-team-id');", 2],
+    // middleware/auth.js validateOrganizationContext, routes/users.js, middleware/auditLog.js before the fix
+    ["const organizationId = req.headers['x-organization-id']; const id = req.query.organizationId || req.get('X-Organization-Id');", 2],
   ]
 );
 
@@ -424,5 +425,61 @@ run(
     ["router.post('/x', async (req, res) => { await User.updateOne({ _id: req.body.userId }, { $addToSet: { teamAssignments: { teamId: req.params.teamId } } }); });", 1],
     // A check in another function does not count.
     ["function check(a, b, c) { return authorizationService.canAddToTeam(a, b, c); } async function add(team, userId) { return team.addMember(userId); }", 1],
+  ]
+);
+
+run(
+  'team-row-elem-match',
+  [
+    // models/Team.js getMembers after the fix
+    'User.find(activeMembersOf(this._id, role)).select("name email avatar teamAssignments");',
+    "User.countDocuments({ teamAssignments: { $elemMatch: { teamId, status: 'active', role } } });",
+    // Positional updates, $pull of a row, and sorting are not filters.
+    "User.updateOne({ _id: id }, { $set: { 'teamAssignments.$.role': role } });",
+    'User.updateMany({ teamAssignments: { $elemMatch: { teamId } } }, { $pull: { teamAssignments: { teamId } } });',
+    "User.find(filter).sort({ 'teamAssignments.joinedAt': -1 }).select({ 'teamAssignments.role': 1 });",
+    // An index is not a row field: anyone with a team row at all.
+    "User.countDocuments({ 'teamAssignments.0': { $exists: true } });",
+  ],
+  [
+    // models/Team.js getMembers and addMember before the fix
+    ["const query = { 'teamAssignments.teamId': this._id }; if (role) { query['teamAssignments.role'] = role; }", 2],
+    ["async function count() { this.memberCount = await User.countDocuments({ 'teamAssignments.teamId': this._id }); }", 1],
+    // services/universalAssignmentService.js updateTeamMemberCount before the fix
+    ["User.countDocuments({ 'teamAssignments.teamId': teamId, 'teamAssignments.status': 'active' });", 2],
+  ]
+);
+
+run(
+  'team-roles-one-list',
+  [
+    "const { TEAM_ROLES } = require('../utils/teamRoles'); query('role').optional().isIn(TEAM_ROLES);",
+    "const roles = ['church_admin', 'church_viewer']; const one = ['member'];",
+    "const categories = ['team_leader', 'team_member', 'communications'];",
+  ],
+  [
+    // models/User.js and routes/users.js before the fix
+    ["const role = { type: String, enum: ['leader', 'coordinator', 'member'], default: 'member' };", 1],
+    ["query('role').optional().isIn(['leader', 'member', 'communications']);", 1],
+    // middleware/serviceAuth.js and services/universalAssignmentService.js before the fix
+    ["return ['leader', 'coordinator', 'communications'].includes(assignment.role);", 1],
+    ['const TEAM_ROLE_RANK = { member: 1, coordinator: 2, leader: 3 };', 1],
+  ]
+);
+
+run(
+  'member-exists',
+  [
+    "const authorizationService = require('../services/authorizationService'); authorizationService.canActOnUser(a, b, 'read');",
+    "const Role = require('../models/Role'); Role.createSystemRoles(); Role.findById(id); Role.schema.path('name');",
+    "const hierarchicalAuthService = require('../services/hierarchicalAuthService'); hierarchicalAuthService.canUserManageEntity(u, p);",
+    // A name bound to something else, and a write, are not reads of the module.
+    "function f(Role) { return Role.defaultRoles; } const Team = require('../models/Team'); Team.findByIdAndUpdate = jest.fn();",
+  ],
+  [
+    // routes/assignments.js, middleware/auth.js and routes/roles.js before the fix
+    ["const authorizationService = require('../services/authorizationService'); authorizationService.canAccessUser(req.user, userId);", 1],
+    ["const authorizationService = require('../services/authorizationService'); authorizationService.validateOrganizationContext(req.user, id);", 1],
+    ["const Role = require('../models/Role'); const def = Role.defaultRoles.find((d) => d.name === name);", 1],
   ]
 );

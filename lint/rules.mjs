@@ -545,7 +545,8 @@ const levelDefaultNullish = {
 // middleware/hierarchicalAuth.js and routes/superAdmin.js carried their own
 // authenticateToken / requireSuperAdmin / validateOrganizationContext. The copies
 // drifted: one requireSuperAdmin let union admins in, two refused super admins by role.
-const ONE_OWNER = new Set(['authenticateToken', 'requireSuperAdmin', 'validateOrganizationContext']);
+// validateOrganizationContext is gone (see no-context-header).
+const ONE_OWNER = new Set(['authenticateToken', 'requireSuperAdmin']);
 // requireSuperAdminRole, ensureSuperAdmin, checkSuperAdmin, isSuperAdmin, superAdminOnly...
 const GATE_NAME = /^((require|ensure|check|verify|assert|is|has|only)_?)?super_?admin(_?(only|role|access|gate|required))?$/i;
 const isGateName = (name) => typeof name === 'string' && (ONE_OWNER.has(name) || GATE_NAME.test(name));
@@ -708,13 +709,15 @@ const hierarchicalAuthReadsParam = {
 // header before the URL, and authorize() read X-Union-Id, X-Conference-Id and
 // X-Church-Id. The caller sets headers, so a member of one team sent their own
 // team in the header and read another union's member list. The entity being
-// acted on comes from the URL.
-const CONTEXT_HEADER = /^x-(team|union|conference|church)-id$/i;
+// acted on comes from the URL. X-Organization-Id ran validateOrganizationContext,
+// which called a method that never existed, so any /api/users request carrying it
+// answered 500; nothing reads it now.
+const CONTEXT_HEADER = /^x-(team|union|conference|church|organization)-id$/i;
 
 const noContextHeader = {
   meta: {
     type: 'problem',
-    docs: doc('pending (fix/auth-hierarchy-scope)', 'Take the team, union, conference or church from the URL, not a header.'),
+    docs: doc('pending (fix/auth-hierarchy-scope), pending (fix/rbac-followups)', 'Take the team, union, conference, church or organization from the URL, not a header.'),
     messages: {
       header:
         "'{{name}}' is set by the caller, so it cannot pick what is authorized. Take the entity from the URL (req.params) and check that one.",
@@ -945,6 +948,148 @@ const teamRowNeedsCanAddToTeam = {
   },
 };
 
+// --- team-row-elem-match ---
+
+// Team.getMembers matched { 'teamAssignments.teamId': team, 'teamAssignments.role':
+// role }. Each dotted key matches on any row, and nothing asked the status, so a
+// pending invitee was listed and counted as a member, and leading another team
+// made a plain member this team's leader. Flags a dotted teamAssignments key in a
+// filter (an object literal, or a key set on one); name the row once with
+// teamAssignments: { $elemMatch: {...} }, or activeMembersOf (utils/teamRoles.js).
+const TEAM_ROW_PATH = /^teamAssignments\.[A-Za-z_]\w*$/; // a row field, not an index (teamAssignments.0)
+const NOT_FILTERS = new Set(['sort', 'select', 'populate']);
+
+const teamRowElemMatch = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-followups)', 'Match a team row with one $elemMatch.'),
+    messages: {
+      dotted:
+        "'{{path}}' matches on any of the user's team rows, so each condition can come from a different row and a pending invitation counts. Use teamAssignments: { $elemMatch: { teamId, status, ... } }, or activeMembersOf(teamId, role) from utils/teamRoles.js for a team's members.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const report = (node, path) => context.report({ node, messageId: 'dotted', data: { path } });
+    return {
+      Property(node) {
+        const path = node.computed ? null : keyName(node.key);
+        if (!path || !TEAM_ROW_PATH.test(path) || node.parent.type !== 'ObjectExpression') return;
+        const holder = node.parent.parent;
+        if (holder?.type === 'CallExpression' && holder.arguments.includes(node.parent) && NOT_FILTERS.has(calleeName(holder))) return;
+        report(node.key, path);
+      },
+      // query['teamAssignments.role'] = role
+      AssignmentExpression(node) {
+        const path = node.left.type === 'MemberExpression' && node.left.computed ? stringValue(node.left.property) : null;
+        if (path && TEAM_ROW_PATH.test(path)) report(node.left, path);
+      },
+    };
+  },
+};
+
+// --- team-roles-one-list ---
+
+// The admin panel offers the team role communications. routes/users.js and
+// models/Role.js knew it, but the User schema's list held only leader,
+// coordinator and member, so adding a herald failed validation. Each list of
+// team roles was its own copy. Flags an array of two or more team role words, or
+// an object keyed by two or more; take TEAM_ROLES, TEAM_ROLE_RANK or
+// SERVICE_TEAM_ROLES from utils/teamRoles.js.
+const TEAM_ROLE_WORDS = new Set(['leader', 'coordinator', 'communications', 'member']);
+
+const teamRolesOneList = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-followups)', 'Team roles come from utils/teamRoles.js.'),
+    messages: {
+      copy: 'This is another list of team roles. Copies drift: the User schema refused communications, which the admin panel offers. Use TEAM_ROLES, TEAM_ROLE_RANK or SERVICE_TEAM_ROLES from utils/teamRoles.js.',
+    },
+    schema: [],
+  },
+  create(context) {
+    const many = (names) => names.filter((name) => TEAM_ROLE_WORDS.has(name)).length >= 2;
+    return {
+      ArrayExpression(node) {
+        if (many(node.elements.map(stringValue))) context.report({ node, messageId: 'copy' });
+      },
+      ObjectExpression(node) {
+        const keys = node.properties.filter((p) => p.type === 'Property' && !p.computed).map((p) => keyName(p.key));
+        if (many(keys)) context.report({ node, messageId: 'copy' });
+      },
+    };
+  },
+};
+
+// --- member-exists ---
+
+// routes/assignments.js called authorizationService.canAccessUser,
+// middleware/auth.js called authorizationService.validateOrganizationContext and
+// routes/roles.js read Role.defaultRoles. None exists, so viewing a user's
+// assignments, any /api/users request with an X-Organization-Id header and
+// resetting a role all answered 500. Flags reading a name the module does not
+// have, on a variable bound to require() of a model or of the authorization
+// services. The modules are loaded as mongoose-paths loads the models: no
+// database.
+const CHECKED_SERVICES = /(?:^|\/)services\/(authorizationService|hierarchicalAuthService)(?:\.js)?$/;
+const MODEL_PATH = /(?:^|\/)models\/(\w+)(?:\.js)?$/;
+
+let loadedServices;
+const authorizationServices = () => {
+  if (loadedServices) return loadedServices;
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const require = createRequire(path.join(repo, 'package.json'));
+  loadedServices = Object.fromEntries(
+    ['authorizationService', 'hierarchicalAuthService'].map((name) => [name, require(path.join(repo, 'services', `${name}.js`))])
+  );
+  return loadedServices;
+};
+
+const memberExists = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/rbac-followups)', 'A model or authorization service has the member read on it.'),
+    messages: {
+      missing: "{{module}} has no '{{name}}', so this is undefined and calling it throws (the route answers 500). Use one it has.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const filename = context.filename ?? context.getFilename();
+    const moduleOf = (source) => {
+      const resolved = source.startsWith('.') ? path.resolve(path.dirname(filename), source).replace(/\\/g, '/') : source;
+      const service = resolved.match(CHECKED_SERVICES)?.[1];
+      if (service) return { name: service, value: authorizationServices()[service] };
+      const model = resolved.match(MODEL_PATH)?.[1];
+      const models = mongooseModels();
+      return model && models[model] ? { name: model, value: models[model] } : null;
+    };
+    const bound = new Map(); // declarator -> { name, value }
+    const declaratorOf = (identifier) => {
+      for (let scope = context.sourceCode.getScope(identifier); scope; scope = scope.upper) {
+        const variable = scope.set.get(identifier.name);
+        if (variable) return variable.defs.length === 1 ? variable.defs[0].node : null;
+      }
+      return null;
+    };
+    return {
+      VariableDeclarator(node) {
+        const source = node.id.type === 'Identifier' ? requireSource(node.init) : null;
+        const target = source === null ? null : moduleOf(source);
+        if (target) bound.set(node, target);
+      },
+      MemberExpression(node) {
+        if (node.computed || node.object.type !== 'Identifier' || isWrite(node)) return;
+        const target = bound.get(declaratorOf(node.object));
+        const name = node.property.name;
+        if (target && !(name in target.value)) {
+          context.report({ node: node.property, messageId: 'missing', data: { module: target.name, name } });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -966,6 +1111,9 @@ export const plugin = {
     'media-usable-by-caller': mediaUsableByCaller,
     'catalogue-write-not-branch-scoped': catalogueWriteNotBranchScoped,
     'team-row-needs-can-add-to-team': teamRowNeedsCanAddToTeam,
+    'team-row-elem-match': teamRowElemMatch,
+    'team-roles-one-list': teamRolesOneList,
+    'member-exists': memberExists,
   },
 };
 

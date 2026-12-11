@@ -5,6 +5,7 @@ const Team = require('../models/Team');
 // const VolunteerRole = require('../models/VolunteerRole');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const authorizationService = require('../services/authorizationService');
+const { SERVICE_TEAM_ROLES } = require('../utils/teamRoles');
 
 function getTeamIdValue(teamId) {
   if (!teamId) return null;
@@ -34,7 +35,7 @@ function userHasTeamAssignment(user, teamId, permission) {
 
   if (permission.endsWith('.read')) return true;
 
-  return ['leader', 'coordinator', 'communications'].includes(assignment.role);
+  return SERVICE_TEAM_ROLES.includes(assignment.role);
 }
 
 function assignmentCanManageServices(assignment) {
@@ -42,7 +43,7 @@ function assignmentCanManageServices(assignment) {
 
   const explicitPermissions = assignment.permissions || [];
   return (
-    ['leader', 'coordinator', 'communications'].includes(assignment.role) ||
+    SERVICE_TEAM_ROLES.includes(assignment.role) ||
     explicitPermissions.includes('*') ||
     explicitPermissions.some(
       (permission) =>

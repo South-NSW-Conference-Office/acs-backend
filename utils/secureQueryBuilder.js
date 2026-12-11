@@ -56,7 +56,7 @@ class SecureQueryBuilder {
         { 'unionAssignments.union': { $in: ids(unions) } },
         { 'conferenceAssignments.conference': { $in: ids(conferences) } },
         { 'churchAssignments.church': { $in: ids(churches) } },
-        { 'teamAssignments.teamId': { $in: ids(teams) } },
+        { teamAssignments: { $elemMatch: { teamId: { $in: ids(teams) } } } },
         { unassignedBy: user._id }
       );
     } catch (error) {

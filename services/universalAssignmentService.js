@@ -7,10 +7,7 @@ const {
   NotFoundError,
   ConflictError,
 } = require('../middleware/errorHandler');
-
-// Team roles, lowest first. Assigning never hands out a role above the
-// assigner's own.
-const TEAM_ROLE_RANK = { member: 1, coordinator: 2, leader: 3 };
+const { TEAM_ROLES, TEAM_ROLE_RANK, activeMembersOf } = require('../utils/teamRoles');
 
 const sameId = (a, b) => String(a?._id ?? a) === String(b?._id ?? b);
 
@@ -55,8 +52,7 @@ class UniversalAssignmentService {
       }
 
       // 3. Validate role
-      const validRoles = ['leader', 'coordinator', 'member'];
-      if (!validRoles.includes(role)) {
+      if (!TEAM_ROLES.includes(role)) {
         throw new AppError('Invalid team role', 400);
       }
 
@@ -396,14 +392,12 @@ class UniversalAssignmentService {
   }
 
   /**
-   * Update team member count
+   * Store the team's count of active members. The two dotted keys matched on
+   * different rows: a pending row here and an active one in another team counted.
    */
   static async updateTeamMemberCount(teamId) {
     try {
-      const memberCount = await User.countDocuments({
-        'teamAssignments.teamId': teamId,
-        'teamAssignments.status': 'active',
-      });
+      const memberCount = await User.countDocuments(activeMembersOf(teamId));
 
       await Team.findByIdAndUpdate(teamId, { memberCount });
 

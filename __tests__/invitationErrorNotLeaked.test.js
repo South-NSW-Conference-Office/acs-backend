@@ -21,7 +21,6 @@ jest.mock('../middleware/auth', () => ({
     req.user = { _id: 'admin-1' };
     next();
   },
-  validateOrganizationContext: (req, res, next) => next(),
 }));
 
 
