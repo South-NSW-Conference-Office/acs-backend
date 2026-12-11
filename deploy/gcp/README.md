@@ -14,7 +14,7 @@ through Google IAP (`/gcpbackend`, `/gcpdb`). ACS staging stays on morpheus.
 ```
 api.communityservices.org.au
   -> snswserver acs-api-proxy (nginx, /etc/site-pull/acs-api-proxy/)
-  -> over Tailscale: 100.107.227.13:5000  (today still 100.87.6.30:5000, morpheus)
+  -> over Tailscale: 100.107.227.13:5000  (since 2026-12-11; before that morpheus 100.87.6.30:5000)
   -> acs-backend container
   -> adventist-apps-db 10.152.0.3:27017, TLS, user acs_app
 ```
@@ -113,13 +113,24 @@ sudo tail /var/log/acs-release.log
 5. The next release to `main` runs both deploy jobs. Check `Deploy backend on the
    Google Cloud VM` succeeds and `sudo tail /var/log/acs-release.log` on the VM.
 
-## Switch-over (about 5 minutes; the API is down for about 2)
+## Switch-over (done 2026-12-11; the API was down for about 50 seconds)
+
+Kept as the record of what was done, and for a repeat (for example a new VM).
 
 Before: the one-time setup is done and both hosts run the same sha
 (`docker inspect -f '{{.Config.Image}}' acs-backend` on each).
 
-1. Tailscale: allow snswserver to reach `100.107.227.13:5000` (today it may
-   reach only `:4100`).
+1. Tailscale: allow snswserver to reach `100.107.227.13:5000`. Done as an `acls`
+   rule `snswserver -> tag:gcp-backend:5000`, with tests (snswserver accepts it,
+   promaxgb10 is denied).
+   snswserver also has two guards of its own that drop container traffic to the
+   tailnet. Both need `acs-api-proxy` before the proxy can use the new address:
+   - `/etc/tailnet-egress-guard.conf`: the line `acs-api-proxy 100.107.227.13 5000`.
+   - `/usr/local/sbin/gcp-backend-guard`: its `ALLOW` list holds
+     `"acs-api-proxy 5000"` next to the portal's `"login-adventistbot-frontend 4100"`.
+     Before 2026-12-11 it allowed only the portal frontend.
+   Then `sudo systemctl restart tailnet-egress-guard gcp-backend-guard` and check
+   `docker exec acs-api-proxy wget -q -O- http://100.107.227.13:5000/health`.
 2. Backend VM: in `/opt/acs-backend/docker-compose.yml` enable the
    `100.107.227.13:5000:5000` port line, then
    `cd /opt/acs-backend && sudo docker compose up -d`. From snswserver,
@@ -132,8 +143,11 @@ Before: the one-time setup is done and both hosts run the same sha
    `mongorestore` as `acs_app` with `--nsInclude 'adventistcommunityservices.*' --drop`.
    Compare `countDocuments` per collection on both sides.
 5. snswserver: in `/etc/site-pull/acs-api-proxy/nginx-api-proxy.conf` change the
-   production `proxy_pass` to `http://100.107.227.13:5000`, then
-   `sudo site-pull acs-api-proxy`. Staging keeps `100.87.6.30:5050`.
+   production `proxy_pass` to `http://100.107.227.13:5000`. Staging keeps
+   `100.87.6.30:5050`. The file is bind-mounted alone, so write it in place
+   (`cat new > file`; `sed -i` swaps the inode and the container keeps the old
+   one), then `docker exec acs-api-proxy nginx -t && docker exec acs-api-proxy nginx -s reload`.
+   `site-pull` does not reload it: it only recreates containers whose image changed.
 6. Check `https://api.communityservices.org.au/health`, the public pages
    (`/api/services/public`, `/api/page-content`, `/api/public/fellowship`) and an
    admin sign-in at `https://admin.communityservices.org.au`.
@@ -143,7 +157,9 @@ Before: the one-time setup is done and both hosts run the same sha
 
 ## Rollback
 
-1. snswserver: set `proxy_pass` back to `http://100.87.6.30:5000`, `sudo site-pull acs-api-proxy`.
+1. snswserver: set `proxy_pass` back to `http://100.87.6.30:5000` (in place, as in
+   step 5), then `docker exec acs-api-proxy nginx -s reload`. The switch-over
+   backups are in `/root/acs-cutover-backup-20261211-053952/`.
 2. If anything was written on Google since step 3, dump it on the DB VM and
    restore it into morpheus first.
 3. morpheus: `docker compose start backend`.
