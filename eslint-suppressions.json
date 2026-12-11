@@ -1,9 +1,4 @@
 {
-  "middleware/rateLimiter.js": {
-    "acs/no-user-organizations": {
-      "count": 3
-    }
-  },
   "middleware/serviceAuth.js": {
     "acs/mongoose-paths": {
       "count": 1
