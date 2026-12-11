@@ -73,6 +73,7 @@ decides what comes back, and a filter on a missing path matches what MongoDB wou
 | The admin story list answered 500, and its scoping would have shown every church's stories.                                                                                                                                                                                          | `adminStoriesScope.test.js`           | 2a4d16c     |
 | Anyone could set an invited admin's password without the emailed token: `{"token": {"$ne": null}}` reached `User.findOne` and matched a pending invitation. app.js now refuses any "$" key in a body or query.                                                                       | `rejectQueryOperators.test.js`        | this branch |
 | Sign-in, password reset and invitation links had no rate limit. index.js applied the limiters after app.js had mounted every route and the 404, so none ever ran.                                                                                                                    | `rateLimitersRun.test.js`             | this branch |
+| User lists, the user page and the create reply carried invitation and reset tokens, so an admin could take over any pending account. The invitation link was also logged.                                                                                                            | `userSecretsHidden.test.js`           | this branch |
 
 ## Adding a rule
 

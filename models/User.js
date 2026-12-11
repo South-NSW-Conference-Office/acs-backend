@@ -241,14 +241,16 @@ userSchema.virtual('id').get(function () {
   return this._id.toHexString();
 });
 
+// Never leave the model: whoever holds a token can set this user's password.
+const SECRET_FIELDS = ['password', 'emailVerificationToken', 'resetPasswordToken'];
+const dropSecrets = (doc, ret) => {
+  for (const field of SECRET_FIELDS) delete ret[field];
+  return ret;
+};
+
 // Ensure virtual fields are serialized
-userSchema.set('toJSON', {
-  virtuals: true,
-  transform: function (doc, ret) {
-    delete ret.password;
-    return ret;
-  },
-});
+userSchema.set('toJSON', { virtuals: true, transform: dropSecrets });
+userSchema.set('toObject', { transform: dropSecrets });
 
 // Hash password before saving
 userSchema.pre('save', async function (next) {
