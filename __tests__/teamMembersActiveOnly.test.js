@@ -79,6 +79,16 @@ describe('a team lists and counts its active members only', () => {
     expect(names(await team().getMembers({ role: 'leader' }))).toEqual(['Active Leader']);
   });
 
+  it('gives each member their role on this team, and not their other teams', async () => {
+    // The admin team page counts leaders and heralds from teamRole, which the
+    // list never sent, so both counts showed 0. It sent every team row instead,
+    // so a reader of this team saw each member's other teams.
+    const byName = Object.fromEntries((await team().getMembers()).map((u) => [u.name, u]));
+    expect(byName['Active Leader'].teamRole).toBe('leader');
+    expect(byName['Leads Another'].teamRole).toBe('member');
+    expect(Object.values(byName).map((u) => u.teamAssignments)).toEqual([undefined, undefined, undefined]);
+  });
+
   it('counts the active members after adding and removing one', async () => {
     const t = team();
     await t.addMember(idOf('Outsider'), 'member', id());
