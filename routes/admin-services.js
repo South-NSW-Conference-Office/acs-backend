@@ -12,20 +12,8 @@ const {
   canManageService,
   requireServicePermission,
   getManageableTeams,
+  getServiceScopeQuery,
 } = require('../middleware/serviceAuth');
-
-async function getServiceScopeQuery(user) {
-  if (user.isSuperAdmin) return {};
-
-  const teams = await getManageableTeams(user);
-  const teamIds = teams.map((team) => team._id);
-
-  if (teamIds.length === 0) {
-    return { _id: { $in: [] } };
-  }
-
-  return { teamId: { $in: teamIds } };
-}
 
 /** Middleware: reject invalid ObjectId params early with a clean 400 */
 function validateObjectId(paramName) {

@@ -248,16 +248,22 @@ function requireServicePermission(permission) {
 }
 
 /**
- * Get all services user can manage
+ * A Service filter for the services a user may manage: every service for a
+ * super admin, otherwise the services of the teams getManageableTeams returns.
+ * Anything that belongs to a service (volunteer opportunities, stories) is
+ * scoped through this too.
  */
-async function getManageableServices(user) {
-  if (!user) return [];
+async function getServiceScopeQuery(user) {
+  if (authorizationService.isSuperAdmin(user)) return {};
 
-  const manageableTeamIds = await getManageableTeams(user);
+  const teams = await getManageableTeams(user);
+  const teamIds = teams.map((team) => team._id);
 
-  return Service.find({
-    teamId: { $in: manageableTeamIds.map((team) => team._id) },
-  });
+  if (teamIds.length === 0) {
+    return { _id: { $in: [] } };
+  }
+
+  return { teamId: { $in: teamIds } };
 }
 
 module.exports = {
@@ -267,6 +273,6 @@ module.exports = {
   canDeleteContent,
   filterServicesByPermission,
   getManageableTeams,
-  getManageableServices,
+  getServiceScopeQuery,
   requireServicePermission,
 };

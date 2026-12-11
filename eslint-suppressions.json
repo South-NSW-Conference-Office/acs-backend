@@ -13,14 +13,8 @@
     }
   },
   "routes/admin-volunteer-opportunities.js": {
-    "acs/mongoose-paths": {
-      "count": 4
-    },
     "acs/no-objectid-isvalid": {
       "count": 1
-    },
-    "acs/no-user-organizations": {
-      "count": 3
     }
   },
   "routes/admin/page-content.js": {
