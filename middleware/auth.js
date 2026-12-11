@@ -60,6 +60,17 @@ const authenticateToken = async (req, res, next) => {
       });
     }
 
+    // A password change ends every session started before it. `iat` has whole
+    // seconds only; tokens issued since 2026-12-11 also carry the millisecond.
+    const issuedAt = decoded.issuedAtMs ?? decoded.iat * 1000;
+    if (user.passwordChangedAt && issuedAt < user.passwordChangedAt.getTime()) {
+      return res.status(401).json({
+        success: false,
+        message: 'Your password was changed. Please sign in again.',
+        err: 'Token issued before the password changed',
+      });
+    }
+
     req.user = user;
     req.token = token;
     req.decoded = decoded;

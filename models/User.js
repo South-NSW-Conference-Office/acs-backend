@@ -230,6 +230,10 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Set on every password write. authenticateToken refuses tokens issued before it.
+    passwordChangedAt: {
+      type: Date,
+    },
   },
   {
     timestamps: true,
@@ -261,6 +265,7 @@ userSchema.pre('save', async function (next) {
     this.password = await bcrypt.hash(this.password, salt);
     if (this.password) {
       this.passwordSet = true;
+      this.passwordChangedAt = new Date();
     }
     next();
   } catch (error) {
