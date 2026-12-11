@@ -80,21 +80,6 @@ const gracefulShutdown = (server) => {
   };
 };
 
-// Unhandled promise rejection handler
-process.on('unhandledRejection', () => {
-  // Unhandled Promise Rejection
-
-  // Close server & exit process
-  process.exit(1);
-});
-
-// Uncaught exception handler
-process.on('uncaughtException', () => {
-  // Uncaught Exception
-
-  process.exit(1);
-});
-
 module.exports = {
   AppError,
   ValidationError,
