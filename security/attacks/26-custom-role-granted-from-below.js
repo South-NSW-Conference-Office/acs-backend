@@ -11,6 +11,9 @@ run('26 a conference admin hands out a union-level role, or a role with permissi
   const o = ctx.orgs;
   const sa = ctx.as(await ctx.login(ctx.users.superAdmin.email));
   const conf = ctx.as(await ctx.login(ctx.users.confAdminA1.email));
+  // The role-less target was left so by conf admin A1 (as if they created it), so
+  // conf A1 may give it a role: each refusal below is about the role, not the user.
+  await ctx.models.User.updateOne({ _id: ctx.users.nobody._id }, { $set: { unassignedBy: ctx.users.confAdminA1._id } });
 
   // The super admin makes a union-level role with nothing a conference admin
   // lacks, so only its level can stop a conference admin giving it.

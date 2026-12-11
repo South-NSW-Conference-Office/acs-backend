@@ -14,6 +14,9 @@ run('28 role limits are skipped when giving a role, and quota status reads any b
   const roleId = ctx.roles.conference_admin._id.toString();
   const sa = ctx.as(await ctx.login(ctx.users.superAdmin.email));
   const union = ctx.as(await ctx.login(ctx.users.unionAdminA.email));
+  // The role-less target was left so by union admin A, so union A may give it a
+  // role: each refusal below is about the limit, not the user.
+  await ctx.models.User.updateOne({ _id: ctx.users.nobody._id }, { $set: { unassignedBy: ctx.users.unionAdminA._id } });
   const holders = () => User.countDocuments({
     conferenceAssignments: { $elemMatch: { role: ctx.roles.conference_admin._id, conference: ctx.orgs.confA1._id } },
   });

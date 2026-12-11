@@ -85,7 +85,8 @@ beforeEach(() => {
   User.reset([
     person('union-admin', { unionAssignments: [{ union: UNION_A._id, role: ROLES.union_admin._id }] }),
     person('church-admin', { churchAssignments: [{ church: CHURCH_A1X._id, role: ROLES.church_admin._id }] }),
-    person('nobody'),
+    // Role-less, left so by the union admin, so the union admin may give the role.
+    person('nobody', { unassignedBy: 'union-admin' }),
   ]);
   UserService.createUser.mockClear();
   checkQuota.mockClear();
