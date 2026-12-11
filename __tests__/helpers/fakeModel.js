@@ -14,7 +14,14 @@ const sift = require('sift').default;
 const sameId = (a, b) => String(a?._id ?? a) === String(b?._id ?? b);
 
 function fakeModel(initialDocs = [], refs = {}) {
-  const model = { docs: [...initialDocs], refs };
+  // `new Model(fields)` gives an unsaved document; save() stores it.
+  let created = 0;
+  const model = function FakeModel(fields) {
+    created += 1;
+    return asDocument({ _id: created.toString(16).padStart(24, 'f'), ...fields });
+  };
+  model.docs = [...initialDocs];
+  model.refs = refs;
 
   // Each read hands out a copy, so a route that edits a document changes the
   // store only when it calls save().
@@ -25,7 +32,8 @@ function fakeModel(initialDocs = [], refs = {}) {
       save: {
         value: async () => {
           const index = model.docs.findIndex((d) => sameId(d, doc));
-          model.docs[index] = { ...doc };
+          if (index === -1) model.docs.push({ ...doc });
+          else model.docs[index] = { ...doc };
           return doc;
         },
       },
