@@ -47,14 +47,20 @@ export default [
   },
   { files: ['routes/media.js'], rules: { 'acs/media-usable-by-caller': 'off' } },
   // Tests build fixtures and stub the sign-in middleware in jest.mock factories.
+  // Their models are in-memory fakes (reset, docs), and fixtures list team rows.
   {
     files: ['__tests__/**'],
     rules: {
       'acs/auth-middleware-from-auth-js': 'off',
       'acs/super-admin-via-service': 'off',
       'acs/release-owned-images': 'off',
+      'acs/member-exists': 'off',
+      'acs/team-row-elem-match': 'off',
+      'acs/team-roles-one-list': 'off',
     },
   },
+  // The one list of team roles.
+  { files: ['utils/teamRoles.js'], rules: { 'acs/team-roles-one-list': 'off' } },
   // The attack scripts print what they see and check role names in API replies.
   {
     files: ['security/attacks/**'],
