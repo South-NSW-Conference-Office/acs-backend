@@ -8,7 +8,6 @@ const {
   requireSuperAdmin,
 } = require('../middleware/auth');
 const { authorizeHierarchical } = require('../middleware/hierarchicalAuth');
-const authorizationService = require('../services/authorizationService');
 const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 
@@ -127,21 +126,23 @@ router.get(
       }
 
       const { unionId, includeInactive } = req.query;
-      const query = {};
 
+      // Only the user's own branch. A user with no hierarchy path skipped the
+      // filter and got every conference, inactive ones included.
+      const scope = await hierarchicalAuthService.subtreeFilter(req.user);
+      if (!scope) {
+        return res.json({
+          success: true,
+          message: 'Conferences retrieved successfully',
+          data: [],
+          count: 0,
+        });
+      }
+
+      const query = { ...scope };
       if (unionId) query.unionId = unionId;
       if (!includeInactive || includeInactive !== 'true') {
         query.isActive = true;
-      }
-
-      // Filter based on user's hierarchy access
-      const userPath = await hierarchicalAuthService.getUserHierarchyPath(
-        req.user
-      );
-
-      if (!authorizationService.isSuperAdmin(req.user) && userPath) {
-        // Non-super admin users can only see conferences in their subtree
-        query.hierarchyPath = { $regex: `^${userPath}` };
       }
 
       const conferences = await Conference.find(query)

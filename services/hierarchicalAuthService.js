@@ -488,6 +488,63 @@ class HierarchicalAuthorizationService {
   }
 
   /**
+   * The filter for a list of unions, conferences, churches, teams or services:
+   * every row for a super admin, the user's own entity and everything below it
+   * for an org-level admin, and null (show nothing) for anyone else. Lists that
+   * keyed this on the hierarchy level showed every church to conference and
+   * union admins, and everything to a user with no role at all.
+   * @param {Object} user - User object
+   * @returns {Promise<Object|null>} - Mongo filter on hierarchyPath, or null
+   */
+  async subtreeFilter(user) {
+    if (authorizationService.isSuperAdmin(user)) return {};
+
+    const userPath = await this.getUserHierarchyPath(user);
+    if (!userPath) return null;
+
+    const escaped = userPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return { hierarchyPath: { $regex: `^${escaped}(/|$)` } };
+  }
+
+  /**
+   * Whether a hierarchy path is in the user's own branch (see subtreeFilter).
+   * @param {Object} user - User object
+   * @param {String} entityPath - Hierarchy path of the entity
+   * @returns {Promise<Boolean>}
+   */
+  async isInUserBranch(user, entityPath) {
+    if (authorizationService.isSuperAdmin(user)) return true;
+    const userPath = await this.getUserHierarchyPath(user);
+    if (!userPath || !entityPath) return false;
+    return entityPath === userPath || HierarchyValidator.isInSubtree(entityPath, userPath);
+  }
+
+  /**
+   * Ids of the churches the user's active teams belong to. A team leader with no
+   * org-level role has no hierarchy path, but the admin panel's team form must
+   * still list the church their team is in.
+   * @param {Object} user - User object
+   * @returns {Promise<Array<String>>}
+   */
+  async getActiveTeamChurchIds(user) {
+    const active = (user?.teamAssignments || []).filter(
+      (assignment) => assignment.teamId && assignment.status === 'active'
+    );
+    const churchIds = new Set();
+    const unresolved = [];
+    for (const assignment of active) {
+      const churchId = assignment.teamId.churchId?._id ?? assignment.teamId.churchId;
+      if (churchId) churchIds.add(String(churchId));
+      else unresolved.push(assignment.teamId._id ?? assignment.teamId);
+    }
+    if (unresolved.length > 0) {
+      const teams = await Team.find({ _id: { $in: unresolved } }).select('churchId');
+      teams.forEach((team) => team.churchId && churchIds.add(String(team.churchId)));
+    }
+    return Array.from(churchIds);
+  }
+
+  /**
    * Get all entities of a specific type
    * @param {String} entityType - Type of entity
    * @returns {Promise<Array>} - All active entities

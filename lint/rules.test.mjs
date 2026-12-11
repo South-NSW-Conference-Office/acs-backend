@@ -234,3 +234,19 @@ run(
     ['const all = [...(user?.unionAssignments ?? []), ...(user?.churchAssignments ?? [])];', 1],
   ]
 );
+
+run(
+  'hierarchical-auth-reads-param',
+  [
+    "router.get('/church/:churchId', validateObjectId('churchId'), authenticateToken, authorizeHierarchical('read', 'organization'), handler);",
+    "router.put('/:id', authorizeHierarchical('update', 'church'), handler);",
+    // Lists and creates have no target in the URL.
+    "router.get('/', authorizeHierarchical('read', 'church'), handler); router.post('/', authorizeHierarchical('create', 'church'), handler);",
+    "router.get('/:slug', authorize('teams.read'), handler);",
+  ],
+  [
+    // routes/teams.js and routes/servicesHierarchical.js, had churchId not been read
+    ["router.get('/conference/:conferenceId', authenticateToken, authorizeHierarchical('read', 'conference'), handler);", 1],
+    ["router.delete('/by-church/:church', authorizeHierarchical('delete', 'church'), handler);", 1],
+  ]
+);

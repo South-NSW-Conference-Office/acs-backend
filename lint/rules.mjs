@@ -1,5 +1,5 @@
 // The "acs" ESLint plugin: one rule per bug we shipped and fixed. Register: lint/BUG-RULES.md.
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -487,6 +487,54 @@ const orgAssignmentsViaService = {
   },
 };
 
+// authorizeHierarchical finds the entity to check in the URL params its source
+// reads (middleware/hierarchicalAuth.js). /teams/church/:churchId and
+// /services/church/:churchId named theirs :churchId, which it did not read, so it
+// checked nothing and any signed-in user read any church's teams and archived
+// services. The params come from the middleware itself, so the two never drift.
+const hierarchicalTargetParams = () => {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const source = readFileSync(path.join(repo, 'middleware', 'hierarchicalAuth.js'), 'utf8');
+  const start = source.indexOf('const authorizeHierarchical');
+  const body = source.slice(start, source.indexOf('\nconst ', start + 1));
+  return new Set([...body.matchAll(/req\.params\.(\w+)/g)].map((m) => m[1]));
+};
+const ROUTE_VERBS = new Set(['get', 'post', 'put', 'patch', 'delete']);
+
+const hierarchicalAuthReadsParam = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/auth-hierarchy-scope)', 'authorizeHierarchical must find its target in the route path.'),
+    messages: {
+      unread:
+        "authorizeHierarchical reads only :{{known}} from the URL, so it checks nothing on '{{path}}'. Rename the param or add it to middleware/hierarchicalAuth.js.",
+    },
+    schema: [],
+  },
+  create(context) {
+    let targets;
+    return {
+      CallExpression(node) {
+        if (node.callee.type !== 'MemberExpression' || !ROUTE_VERBS.has(calleeName(node))) return;
+        const routePath = stringValue(node.arguments[0]);
+        const params = routePath ? [...routePath.matchAll(/:(\w+)/g)].map((m) => m[1]) : [];
+        if (params.length === 0) return;
+        targets ??= hierarchicalTargetParams();
+        if (params.some((p) => targets.has(p))) return;
+        for (const arg of node.arguments.slice(1)) {
+          if (arg.type !== 'CallExpression' || calleeName(arg) !== 'authorizeHierarchical') continue;
+          if (stringValue(arg.arguments[0]) === 'create') continue;
+          context.report({
+            node: arg,
+            messageId: 'unread',
+            data: { path: routePath, known: [...targets].join(', :') },
+          });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -498,6 +546,7 @@ export const plugin = {
     'super-admin-via-service': superAdminViaService,
     'auth-middleware-from-auth-js': authMiddlewareFromAuthJs,
     'org-assignments-via-service': orgAssignmentsViaService,
+    'hierarchical-auth-reads-param': hierarchicalAuthReadsParam,
   },
 };
 

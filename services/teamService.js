@@ -122,7 +122,9 @@ class TeamService {
         throw new Error('Cannot assign team to inactive church');
       }
 
-      // User must also be able to manage the destination church.
+      // The destination must be a church the user manages. Being the team's
+      // leader is not enough: that let a leader move their team into any church,
+      // another union's included.
       const canManageTarget =
         await hierarchicalAuthService.canUserManageEntityById(
           updatedBy,
@@ -130,10 +132,7 @@ class TeamService {
           newChurch._id,
           'update'
         );
-      if (
-        !canManageTarget &&
-        team.leaderId?.toString() !== updatedBy._id.toString()
-      ) {
+      if (!canManageTarget) {
         throw new Error('Insufficient permissions to move team to this church');
       }
 
@@ -446,6 +445,14 @@ class TeamService {
         const accessibleTeams = await Team.getAccessibleTeams(userHierarchy);
         searchQuery._id = {
           $in: accessibleTeams.map((team) => team._id),
+        };
+      } else if (userHierarchy === null) {
+        // No org-level role ('' is a super admin): only the user's own active
+        // teams. This used to search every team, leader emails included.
+        searchQuery._id = {
+          $in: (user.teamAssignments || [])
+            .filter((assignment) => assignment.status === 'active')
+            .map((assignment) => assignment.teamId?._id ?? assignment.teamId),
         };
       }
     }
