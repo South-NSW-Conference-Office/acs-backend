@@ -1,17 +1,29 @@
+# snswserver API proxy (api.communityservices.org.au), since 2026-11-20: CI no
+# longer touches snswserver. The proxy's compose file + nginx-api-proxy.conf are
+# root-owned on the server in /etc/site-pull/acs-api-proxy/ (deploy/ copies are
+# reference only). Changing the proxy config is a server step: copy the file
+# there with sudo, then run `sudo site-pull acs-api-proxy`.
+#
 # -----------------------------------------------------------------------------
 # acs-backend — CI/CD (Production)
 #
 # Migrated 2026-08-17 from kylevps (Genesis, amd64) to morpheus (NVIDIA GB10,
 # arm64) + a public front-door proxy stub on snswserver. See deploy/README.md.
+# kylevps is KEPT as a parallel fallback target (user request) while DNS
+# cutover is pending — build-and-push therefore produces a multi-arch
+# (amd64+arm64) manifest under one tag so both hosts pull their native image.
 #
-#   build-and-push : native arm64 build on ubuntu-24.04-arm, push to GHCR.
-#   deploy-backend  : pull-only, runs ON morpheus via its self-hosted runner.
-#   deploy-api-proxy: syncs the snswserver reverse-proxy stub that exposes
-#                     api.communityservices.org.au publicly (over Tailscale to
-#                     morpheus) — runs on a GitHub-hosted runner over SSH,
-#                     mirroring how snswserver apps without a self-hosted
-#                     runner already deploy (adventistpulse, morpheustools
-#                     frontend).
+#   build-and-push     : multi-arch (amd64+arm64) build on ubuntu-24.04-arm
+#                         (amd64 side via QEMU), push to GHCR.
+#   deploy-backend      : pull-only, runs ON morpheus via its self-hosted
+#                         runner (arm64 image).
+#   deploy-api-proxy    : syncs the snswserver reverse-proxy stub that exposes
+#                         api.communityservices.org.au publicly (over
+#                         Tailscale to morpheus) — GitHub-hosted runner over
+#                         SSH, mirroring adventistpulse/morpheustools frontend.
+#   deploy-backend-legacy: pull-only on kylevps (amd64 image), the ORIGINAL
+#                         deploy target — kept running in parallel until DNS
+#                         cuts over and this job is removed.
 # -----------------------------------------------------------------------------
 
 name: Build and Deploy Docker (Production)
@@ -41,6 +53,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up QEMU (for amd64 cross-build on this arm64 runner)
+        uses: docker/setup-qemu-action@v3
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -64,7 +79,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/arm64
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -100,38 +115,32 @@ jobs:
       - name: Prune dangling images
         run: docker image prune -f
 
-  deploy-api-proxy:
-    name: Sync public API proxy on snswserver
+
+  # Original deploy target, kept running in parallel as a fallback until DNS
+  # cuts over to the new infra — remove this job once kylevps is
+  # decommissioned.
+  #
+  # kylevps's stored `docker login ghcr.io` credential is expired (predates
+  # this migration — was already dead when we started), so `docker compose
+  # pull` there fails with "denied" unless a fresh login happens first. Log
+  # in with this run's own ephemeral GITHUB_TOKEN instead of relying on that
+  # stale on-host credential, matching every other deploy job in this repo.
+  deploy-backend-legacy:
+    name: Deploy backend on kylevps (legacy, parallel fallback)
     needs: build-and-push
     runs-on: ubuntu-latest
-    concurrency:
-      group: deploy-acs-api-proxy-snswserver
-      cancel-in-progress: false
+    environment: acs-backend
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Copy proxy compose + nginx config to server
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: 107.155.65.229
-          username: snswcomms
-          key: ${{ secrets.SNSW_SSH_KEY }}
-          source: "deploy/docker-compose.snswserver.yml,deploy/nginx-api-proxy.conf"
-          target: /opt/acs-api-proxy/
-
-      - name: Pull and restart on server
+      - name: Deploy to Genesis VPS (legacy)
         uses: appleboy/ssh-action@v1.0.3
         with:
-          host: 107.155.65.229
-          username: snswcomms
-          key: ${{ secrets.SNSW_SSH_KEY }}
+          host: ${{ vars.VPS_HOST }}
+          username: ${{ vars.VPS_USERNAME }}
+          key: ${{ vars.VPS_SSH_KEY }}
+          port: ${{ vars.VPS_PORT }}
           envs: GHCR_TOKEN,GHCR_USER
           script: |
-            cd /opt/acs-api-proxy
-            mv deploy/docker-compose.snswserver.yml docker-compose.yml
-            mv deploy/nginx-api-proxy.conf nginx-api-proxy.conf
-            rmdir deploy 2>/dev/null || true
+            cd /opt/adventist-community-services
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
             docker compose pull
             docker compose up -d --remove-orphans
