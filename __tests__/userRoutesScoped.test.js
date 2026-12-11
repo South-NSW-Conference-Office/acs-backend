@@ -233,6 +233,18 @@ describe('POST /api/users', () => {
     expect(UserService.createUser).not.toHaveBeenCalled();
   });
 
+  // Not a scope check: the password rules that set-password and reset already
+  // apply. An account created with "123456" could sign in.
+  it('refuses a password that breaks the password rules', async () => {
+    const res = await as('super-admin')
+      .post('/api/users')
+      .send(newUser({ password: '123456' }));
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('Password does not meet requirements');
+    expect(UserService.createUser).not.toHaveBeenCalled();
+  });
+
   it('lets a church admin create a viewer of their own church', async () => {
     const res = await as('church-admin')
       .post('/api/users')

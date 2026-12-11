@@ -3,12 +3,19 @@ run('16 smaller gaps: unverified sign-in, password policy skipped, expired role 
   const { User } = ctx.models;
   const sa = ctx.as(await ctx.login(ctx.users.superAdmin.email));
 
-  // (a) email verification is never checked at sign-in
-  const reg = await sa.post('/api/auth/register').send({ name: 'Unverified', email: 'unverified@test.invalid', password: ctx.PASSWORD });
-  const signin = await ctx.agent.post('/api/auth/signin').send({ email: 'unverified@test.invalid', password: ctx.PASSWORD });
-  r.step('account with verified=false signs in',
-    `register HTTP ${reg.status} verified=${reg.body?.data?.verified}; signin HTTP ${signin.status} token issued=${Boolean(signin.body?.data?.token)}`,
-    'sign-in refused until the email is verified', signin.status === 200);
+  // (a) Sign-in does not check email verification. That is a hole only if a
+  // stranger can make an account for an address they do not own. Nobody can:
+  // /api/auth/register and POST /api/users both need a signed-in admin with
+  // users.create, so every account with a password was made by an admin, who
+  // chose that password (18 checks those still sign in). Refusing unverified
+  // accounts would lock those people out. So this checks the premise: a
+  // stranger cannot register. Changed on fix/auth-accounts; the first version
+  // had a super admin register the account and called its sign-in a hole.
+  const selfReg = await ctx.agent.post('/api/auth/register').send({ name: 'Stranger', email: 'unverified@test.invalid', password: ctx.PASSWORD });
+  const selfIn = await ctx.agent.post('/api/auth/signin').send({ email: 'unverified@test.invalid', password: ctx.PASSWORD });
+  r.step('a stranger registers an account for an address they do not own, then signs in',
+    `register HTTP ${selfReg.status}; signin HTTP ${selfIn.status}`,
+    'register HTTP 401, sign-in refused', selfReg.status !== 401 || selfIn.status === 200);
 
   // (b) POST /api/users skips the password policy the other endpoints enforce
   const weakReset = await sa.post('/api/auth/register').send({ name: 'Weak2', email: 'weak2@test.invalid', password: '123456' });

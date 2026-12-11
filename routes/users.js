@@ -16,6 +16,7 @@ const authorizationService = require('../services/authorizationService');
 const secureQueryBuilder = require('../utils/secureQueryBuilder');
 const { AppError } = require('../middleware/errorHandler');
 const { isObjectIdHex } = require('../utils/objectId');
+const { validatePassword } = require('../config/security');
 
 const router = express.Router();
 
@@ -779,6 +780,19 @@ router.post(
           message: 'Validation failed',
           errors: errors.array(),
         });
+      }
+
+      // The same rules as setting or resetting a password. Accounts created
+      // here with "123456" could sign in.
+      if (req.body.password) {
+        const passwordCheck = validatePassword(req.body.password);
+        if (!passwordCheck.valid) {
+          return res.status(400).json({
+            success: false,
+            message: 'Password does not meet requirements',
+            errors: passwordCheck.errors,
+          });
+        }
       }
 
       const refusal = await refuseRolesBeyondCaller(req.user, req.body);

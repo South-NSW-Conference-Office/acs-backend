@@ -234,3 +234,22 @@ run(
     ['const user = new User(req.body); Church.create(req.body);', 2],
   ]
 );
+
+run(
+  'password-policy-on-write',
+  [
+    // routes/users.js POST / after the fix.
+    "router.post('/', async (req, res) => { if (req.body.password) { const check = validatePassword(req.body.password); if (!check.valid) return; } const { name, email, password } = req.body; UserService.createUser({ name, email, password }); });",
+    // routes/auth.js signin compares, it does not store.
+    "router.post('/signin', async (req, res) => { const { email, password } = req.body; const user = User.findOne({ email }); user.comparePassword(password); });",
+    // A password field that does not come from the request.
+    'const { password } = config; const pw = options.password;',
+  ],
+  [
+    // routes/users.js POST / before the fix.
+    ["router.post('/', async (req, res) => { const { name, email, password } = req.body; const userData = { name, email }; if (password) userData.password = password; UserService.createUser(userData); });", 1],
+    ["router.post('/x', (req, res) => { User.create({ email: req.body.email, password: req.body.password }); });", 1],
+    // A check in another function does not count.
+    ["function check(p) { return validatePassword(p); } router.post('/y', (req, res) => { const { password } = req.body; save(password); });", 1],
+  ]
+);

@@ -518,6 +518,51 @@ const noRequestBodyAsUpdate = {
   },
 };
 
+// --- password-policy-on-write ---
+
+const PASSWORD_CHECKS = new Set(['validatePassword', 'comparePassword']);
+
+const passwordPolicyOnWrite = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/auth-accounts)', 'A password taken from the request is checked against the password rules.'),
+    messages: {
+      unchecked: 'This function takes a password from the request and never checks it: POST /api/users created accounts with "123456". Call validatePassword (config/security.js) before storing it, or comparePassword when signing in.',
+    },
+    schema: [],
+  },
+  create(context) {
+    const reads = new Map();
+    const checked = new Set();
+    const enclosing = (node) => context.sourceCode.getAncestors(node).reverse().find(isFunction);
+    const read = (node) => {
+      const fn = enclosing(node);
+      if (!fn) return;
+      if (!reads.has(fn)) reads.set(fn, []);
+      reads.get(fn).push(node);
+    };
+    return {
+      MemberExpression(node) {
+        if (propertyName(node) === 'password' && isRequestBody(node.object)) read(node);
+      },
+      VariableDeclarator(node) {
+        if (!isRequestBody(node.init) || node.id.type !== 'ObjectPattern') return;
+        const password = node.id.properties.find((p) => p.type === 'Property' && keyName(p.key) === 'password');
+        if (password) read(password);
+      },
+      CallExpression(node) {
+        if (!PASSWORD_CHECKS.has(calleeName(node))) return;
+        for (const fn of context.sourceCode.getAncestors(node).filter(isFunction)) checked.add(fn);
+      },
+      'Program:exit'() {
+        for (const [fn, nodes] of reads) {
+          if (!checked.has(fn)) for (const node of nodes) context.report({ node, messageId: 'unchecked' });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -529,6 +574,7 @@ export const plugin = {
     'super-admin-via-service': superAdminViaService,
     'auth-middleware-from-auth-js': authMiddlewareFromAuthJs,
     'no-request-body-as-update': noRequestBodyAsUpdate,
+    'password-policy-on-write': passwordPolicyOnWrite,
   },
 };
 
