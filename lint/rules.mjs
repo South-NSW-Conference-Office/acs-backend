@@ -535,6 +535,42 @@ const hierarchicalAuthReadsParam = {
   },
 };
 
+// authorizeWithTeam and authorizeTeamAccess took the team from the X-Team-Id
+// header before the URL, and authorize() read X-Union-Id, X-Conference-Id and
+// X-Church-Id. The caller sets headers, so a member of one team sent their own
+// team in the header and read another union's member list. The entity being
+// acted on comes from the URL.
+const CONTEXT_HEADER = /^x-(team|union|conference|church)-id$/i;
+
+const noContextHeader = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/auth-hierarchy-scope)', 'Take the team, union, conference or church from the URL, not a header.'),
+    messages: {
+      header:
+        "'{{name}}' is set by the caller, so it cannot pick what is authorized. Take the entity from the URL (req.params) and check that one.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const report = (node, name) => context.report({ node, messageId: 'header', data: { name } });
+    return {
+      // req.headers['x-team-id']
+      MemberExpression(node) {
+        const name = node.computed ? stringValue(node.property) : null;
+        if (name && CONTEXT_HEADER.test(name) && node.object.type === 'MemberExpression' && memberName(node.object) === 'headers') {
+          report(node, name);
+        }
+      },
+      // req.get('X-Team-Id'), req.header('x-team-id')
+      CallExpression(node) {
+        const name = stringValue(node.arguments[0]);
+        if (name && CONTEXT_HEADER.test(name) && ['get', 'header'].includes(calleeName(node))) report(node, name);
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -547,6 +583,7 @@ export const plugin = {
     'auth-middleware-from-auth-js': authMiddlewareFromAuthJs,
     'org-assignments-via-service': orgAssignmentsViaService,
     'hierarchical-auth-reads-param': hierarchicalAuthReadsParam,
+    'no-context-header': noContextHeader,
   },
 };
 

@@ -41,6 +41,7 @@ The Adventist Community Services API. Express and Mongoose, plain CommonJS JavaS
 | Decide super admin with `authorizationService.isSuperAdmin(user)`, never the flag, a role name or hierarchy level 0 (union_admin is level 0 too) | `acs/super-admin-via-service`, `superAdminGate.test.js`                 |
 | Authorization reads union/conference/church assignments through `authorizationService.liveOrgAssignments(user)`, so an expired grant counts nowhere | `acs/org-assignments-via-service`, `expiredAssignment.test.js` |
 | `authorizeHierarchical` finds its target in the route path; creates check the parent named in the body; admin lists show only the caller's branch | `acs/hierarchical-auth-reads-param`, `createAndListScope.test.js` |
+| The team or service in the URL decides what is authorized, never a header or a body field the caller sets | `acs/no-context-header`, `teamFromUrl.test.js` |
 | Sign-in and the super-admin gate (`authenticateToken`, `requireSuperAdmin`, `validateOrganizationContext`) live in `middleware/auth.js` only     | `acs/auth-middleware-from-auth-js`, `appLoads.test.js`                  |
 | `.gitignore` never hides tests                                                                                                                   | `checks.mjs tests-tracked`                                              |
 | The next merge never cancels a running deploy                                                                                                    | `checks.mjs deploy-never-cancels`                                       |

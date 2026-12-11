@@ -193,7 +193,6 @@ function requireServicePermission(permission) {
   return async (req, res, next) => {
     try {
       const { user } = req;
-      const { teamId } = req.body;
       const serviceId = req.params.serviceId || req.params.id;
 
       if (!user) {
@@ -205,10 +204,13 @@ function requireServicePermission(permission) {
         return next();
       }
 
-      let teamIdToCheck = teamId;
-
-      // If updating/deleting existing service, get its team
-      if (serviceId && !teamIdToCheck) {
+      // A service in the URL is checked against the team that owns it. A teamId
+      // in the body used to win, so a leader of one team edited and deleted any
+      // service by adding "teamId": <own team>. No route here moves a service to
+      // another team, so a body teamId is ignored. Creating names no service: the
+      // body's teamId is where the new one will belong.
+      let teamIdToCheck = req.body?.teamId;
+      if (serviceId) {
         const service = await Service.findById(serviceId).select('teamId');
         if (!service) {
           return res.status(404).json({ error: 'Service not found' });

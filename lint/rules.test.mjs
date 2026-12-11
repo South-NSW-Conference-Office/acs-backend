@@ -250,3 +250,18 @@ run(
     ["router.delete('/by-church/:church', authorizeHierarchical('delete', 'church'), handler);", 1],
   ]
 );
+
+run(
+  'no-context-header',
+  [
+    'const teamId = req.params.teamId;',
+    "const organizationId = req.headers['x-organization-id']; const agent = req.get('User-Agent');",
+    "res.set('X-Team-Id', teamId);",
+  ],
+  [
+    // middleware/auth.js authorizeWithTeam and authorize() before the fix
+    ["const teamId = req.headers['x-team-id'] || req.params.teamId || req.body.teamId;", 1],
+    ["req.unionId = req.headers['x-union-id'] || null; req.churchId = req.headers['X-Church-Id'];", 2],
+    ["const conferenceId = req.get('X-Conference-Id'); const teamId = req.header('x-team-id');", 2],
+  ]
+);
