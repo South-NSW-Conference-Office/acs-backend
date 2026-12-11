@@ -210,3 +210,27 @@ run(
     ["router.get('/x', require('../middleware/hierarchicalAuth').authenticateToken);", 1],
   ]
 );
+
+run(
+  'no-request-body-as-update',
+  [
+    // routes/users.js PUT /:userId after the fix: named fields only.
+    'const updates = {}; for (const field of editable) { if (req.body[field] !== undefined) updates[field] = req.body[field]; } User.findByIdAndUpdate(userId, { $set: updates });',
+    'const { name, email } = req.body; User.findByIdAndUpdate(id, { $set: { name, email } });',
+    'const data = { name: req.body.name }; const doc = new Service(data); Service.create({ title: req.body.title });',
+    'Object.assign({}, defaults, options); map.set(key, req.body); res.set(header, value);',
+    'const updates = req.body; const keys = Object.keys(updates);',
+  ],
+  [
+    // routes/users.js PUT /:userId before the fix: the body, minus a short deny-list.
+    ['const updates = req.body; delete updates.password; User.findByIdAndUpdate(userId, { $set: updates }, { new: true });', 1],
+    ['User.findByIdAndUpdate(id, { $set: req.body });', 1],
+    ['User.findOneAndUpdate({ _id: id }, req.body);', 1],
+    ['const data = { ...req.body, updatedBy: req.user._id }; Team.updateOne({ _id: id }, { $set: data });', 1],
+    ['const data = Object.assign({}, req.body); User.updateMany(filter, data);', 1],
+    // routes/roles.js PUT /:id before the fix.
+    ['const updates = req.body; Object.assign(role, updates); role.save();', 1],
+    ['user.set(req.body); user.save();', 1],
+    ['const user = new User(req.body); Church.create(req.body);', 2],
+  ]
+);

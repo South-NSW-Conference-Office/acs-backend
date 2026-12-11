@@ -2,11 +2,9 @@ const express = require('express');
 const { body, validationResult, query } = require('express-validator');
 const User = require('../models/User');
 const Role = require('../models/Role');
-// const Organization = require('../models/Organization') // REMOVED - Using hierarchical models
-// Models no longer needed for organization-based assignments
-// const Union = require('../models/Union');
-// const Conference = require('../models/Conference');
-// const Church = require('../models/Church');
+const Union = require('../models/Union');
+const Conference = require('../models/Conference');
+const Church = require('../models/Church');
 const UserService = require('../services/userService');
 const {
   authenticateToken,
@@ -17,8 +15,46 @@ const { checkRoleQuota } = require('../middleware/quotaCheck');
 const authorizationService = require('../services/authorizationService');
 const secureQueryBuilder = require('../utils/secureQueryBuilder');
 const { AppError } = require('../middleware/errorHandler');
+const { isObjectIdHex } = require('../utils/objectId');
 
 const router = express.Router();
+
+// What PUT /api/users/:userId may change. Anyone may edit their own profile; an
+// admin who manages the user may also change how they sign in.
+const PROFILE_FIELDS = ['name', 'phone', 'address', 'city', 'state', 'country'];
+const ACCOUNT_FIELDS = ['email', 'isActive', 'verified'];
+
+// Why POST /api/users refuses the roles in its body, or null if it may give
+// them all: each must be a role the caller may give at that union, conference
+// or church (authorizationService.canGrantRole).
+async function refuseRolesBeyondCaller(caller, body) {
+  for (const [list, key, Entity] of [
+    ['unionAssignments', 'union', Union],
+    ['conferenceAssignments', 'conference', Conference],
+    ['churchAssignments', 'church', Church],
+  ]) {
+    const assignments = body[list] ?? [];
+    if (!Array.isArray(assignments)) {
+      return { status: 400, message: `${list} must be an array` };
+    }
+    for (const assignment of assignments) {
+      const [role, entity] = await Promise.all([
+        isObjectIdHex(assignment?.role) ? Role.findById(assignment.role) : null,
+        isObjectIdHex(assignment?.[key]) ? Entity.findById(assignment[key]) : null,
+      ]);
+      if (!role || !entity) {
+        return { status: 400, message: `Unknown role or ${key} in ${list}` };
+      }
+      if (!authorizationService.canGrantRole(caller, role, entity)) {
+        return {
+          status: 403,
+          message: `You cannot give the role "${role.name}" there`,
+        };
+      }
+    }
+  }
+  return null;
+}
 
 // Helper function to derive hierarchical assignments from teamAssignments
 async function deriveHierarchicalAssignments(user) {
@@ -271,12 +307,8 @@ router.get('/:userId', authorize('users.read'), async (req, res) => {
   try {
     const { userId } = req.params;
 
-    // Check if requesting user can access this user's data
-    const canAccess = await authorizationService.canAccessUser(
-      req.user,
-      userId
-    );
-    if (!canAccess) {
+    const target = await authorizationService.findUserForAuthority(userId);
+    if (!authorizationService.canActOnUser(req.user, target, 'read')) {
       return res.status(403).json({
         success: false,
         message: 'You do not have permission to access this user',
@@ -375,12 +407,8 @@ router.get('/:userId/roles', authorize('users.read'), async (req, res) => {
   try {
     const { userId } = req.params;
 
-    // Check if requesting user can access this user's data
-    const canAccess = await authorizationService.canAccessUser(
-      req.user,
-      userId
-    );
-    if (!canAccess) {
+    const target = await authorizationService.findUserForAuthority(userId);
+    if (!authorizationService.canActOnUser(req.user, target, 'read')) {
       return res.status(403).json({
         success: false,
         message: 'You do not have permission to access this user',
@@ -467,8 +495,13 @@ router.post(
         });
       }
 
-      // Find the user
-      const user = await User.findById(userId);
+      const user = await authorizationService.findUserForAuthority(userId);
+      if (!authorizationService.canActOnUser(req.user, user, 'assign')) {
+        return res.status(403).json({
+          success: false,
+          message: "You do not have permission to change this user's roles",
+        });
+      }
       if (!user) {
         return res.status(404).json({
           success: false,
@@ -486,10 +519,6 @@ router.post(
       }
 
       // Determine the entity type by checking each collection
-      const Union = require('../models/Union');
-      const Conference = require('../models/Conference');
-      const Church = require('../models/Church');
-
       let entityType = null;
       let entity = null;
 
@@ -522,6 +551,13 @@ router.post(
         });
       }
 
+      if (!authorizationService.canGrantRole(req.user, role, entity)) {
+        return res.status(403).json({
+          success: false,
+          message: `You cannot give the role "${role.name}" there`,
+        });
+      }
+
       // Create the assignment
       const assignment = {
         [entityType]: targetEntityId,
@@ -533,10 +569,11 @@ router.post(
       // Add to the appropriate assignment array
       const updateField = `${entityType}Assignments`;
 
-      // Check if assignment already exists
+      // Check if assignment already exists. The entity is populated, so compare
+      // its _id: a document's toString() is not its id.
       const existingAssignments = user[updateField] || [];
       const alreadyExists = existingAssignments.some(
-        (a) => a[entityType]?.toString() === targetEntityId
+        (a) => String(a[entityType]?._id ?? a[entityType]) === targetEntityId
       );
 
       if (alreadyExists) {
@@ -604,20 +641,54 @@ router.post(
   }
 );
 
-// DELETE /api/users/:userId/roles/:organizationId - Revoke user role
+// DELETE /api/users/:userId/roles/:organizationId - Remove the user's role at a
+// union, conference or church. The admin panel calls this for each role it drops
+// before it adds the new ones. It used to answer 400 and the panel relied on
+// PUT /api/users/:userId overwriting the role arrays, which PUT no longer does.
 router.delete(
   '/:userId/roles/:organizationId',
   authorize('users.assign_role'),
   async (req, res) => {
     try {
-      // Note: Organization-based role revocation is deprecated in the new team-centric system
-      return res.status(400).json({
-        success: false,
-        message:
-          'Direct organization role revocation is deprecated. Please manage team assignments instead.',
-        details:
-          'The system has migrated to a team-centric model where users are assigned to teams rather than directly to organizations.',
-      });
+      const { userId, organizationId } = req.params;
+
+      const user = await authorizationService.findUserForAuthority(userId);
+      if (!authorizationService.canActOnUser(req.user, user, 'manage')) {
+        return res.status(403).json({
+          success: false,
+          message: "You do not have permission to change this user's roles",
+        });
+      }
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: 'User not found',
+        });
+      }
+
+      const held = [
+        ['unionAssignments', 'union'],
+        ['conferenceAssignments', 'conference'],
+        ['churchAssignments', 'church'],
+      ].find(([list, entity]) =>
+        (user[list] || []).some(
+          (a) => String(a[entity]?._id ?? a[entity]) === organizationId
+        )
+      );
+      if (!held) {
+        return res.status(404).json({
+          success: false,
+          message: 'The user holds no role there',
+        });
+      }
+
+      const [list, entity] = held;
+      await User.updateOne(
+        { _id: user._id },
+        { $pull: { [list]: { [entity]: organizationId } } }
+      );
+
+      res.json({ success: true, message: 'Role removed' });
     } catch (error) {
       // Error revoking role
       res.status(500).json({
@@ -708,6 +779,13 @@ router.post(
           message: 'Validation failed',
           errors: errors.array(),
         });
+      }
+
+      const refusal = await refuseRolesBeyondCaller(req.user, req.body);
+      if (refusal) {
+        return res
+          .status(refusal.status)
+          .json({ success: false, message: refusal.message });
       }
 
       const {
@@ -883,7 +961,31 @@ router.put(
       }
 
       const { userId } = req.params;
-      const updates = req.body;
+
+      // Named fields only: never tokens, roles or flags. This used to $set the
+      // whole body, so an admin could plant a reset token on a super admin or
+      // write their own role arrays. Roles change through /:userId/roles.
+      const target = await authorizationService.findUserForAuthority(userId);
+      const isSelf = target && String(target._id) === String(req.user._id);
+      const editable = authorizationService.canActOnUser(
+        req.user,
+        target,
+        'manage'
+      )
+        ? [...PROFILE_FIELDS, ...ACCOUNT_FIELDS]
+        : isSelf
+          ? PROFILE_FIELDS
+          : null;
+      if (!editable) {
+        return res.status(403).json({
+          success: false,
+          message: 'You do not have permission to edit this user',
+        });
+      }
+      const updates = {};
+      for (const field of editable) {
+        if (req.body[field] !== undefined) updates[field] = req.body[field];
+      }
 
       // If email is being updated, check if it's already taken
       if (updates.email) {
@@ -898,19 +1000,6 @@ router.put(
           });
         }
       }
-
-      // Remove fields that shouldn't be updated directly
-      delete updates.password;
-      delete updates.organizations;
-      delete updates._id;
-      delete updates.id;
-      delete updates.isSuperAdmin;
-      delete updates.role;
-      delete updates.permissions;
-
-      // Add update metadata
-      updates.updatedAt = new Date();
-      updates.updatedBy = req.user._id;
 
       const user = await User.findByIdAndUpdate(
         userId,
@@ -1065,11 +1154,8 @@ router.get(
         }
 
         // Even with permission, verify they can access this user
-        const canAccess = await authorizationService.canAccessUser(
-          req.user,
-          userId
-        );
-        if (!canAccess) {
+        const target = await authorizationService.findUserForAuthority(userId);
+        if (!authorizationService.canActOnUser(req.user, target, 'read')) {
           return res.status(403).json({
             success: false,
             message:
@@ -1122,48 +1208,26 @@ router.delete('/:userId', authorize('users.delete'), async (req, res) => {
   try {
     const { userId } = req.params;
 
-    // Check if requesting user can delete this user
-    const canAccess = await authorizationService.canAccessUser(
-      req.user,
-      userId
-    );
-    if (!canAccess) {
-      return res.status(403).json({
-        success: false,
-        message: 'You do not have permission to delete this user',
-      });
-    }
-
-    // Find user. Roles are populated so a super admin by role assignment counts.
-    const user = await User.findById(userId).populate(
-      'unionAssignments.role conferenceAssignments.role churchAssignments.role'
-    );
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found',
-      });
-    }
-
-    // Prevent self-deletion
-    if (user._id.toString() === req.user._id.toString()) {
+    const user = await authorizationService.findUserForAuthority(userId);
+    if (user && String(user._id) === String(req.user._id)) {
       return res.status(403).json({
         success: false,
         message: 'Cannot delete your own account',
       });
     }
 
-    // Prevent deletion of users with higher-level roles. This read the removed
-    // `organizations` field, so it never fired and anyone with users.delete
-    // could delete a super admin.
-    const userHasHigherRole =
-      authorizationService.isSuperAdmin(user) &&
-      !authorizationService.isSuperAdmin(req.user);
-
-    if (userHasHigherRole) {
+    // Only someone below the caller, in their branch. A super admin is out of
+    // reach of everyone but another super admin.
+    if (!authorizationService.canActOnUser(req.user, user, 'manage')) {
       return res.status(403).json({
         success: false,
-        message: 'Cannot delete users with higher-level roles',
+        message: 'You do not have permission to delete this user',
+      });
+    }
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
       });
     }
 
@@ -1317,13 +1381,8 @@ router.get('/:userId/teams', authorize('users.read'), async (req, res) => {
   try {
     const { userId } = req.params;
 
-    // Check if requester can access this user's data
-    const canAccess = await authorizationService.canAccessUser(
-      req.user,
-      userId
-    );
-
-    if (!canAccess) {
+    const target = await authorizationService.findUserForAuthority(userId);
+    if (!authorizationService.canActOnUser(req.user, target, 'read')) {
       return res.status(403).json({
         success: false,
         message: "Insufficient permissions to view this user's teams",
@@ -1388,13 +1447,13 @@ router.put(
       const { userId } = req.params;
       const { teamId } = req.body;
 
-      // Check if requester can update this user
-      const canAccess = await authorizationService.canAccessUser(
-        req.user,
-        userId
-      );
-
-      if (!canAccess) {
+      // Their own primary team, or that of someone they manage.
+      const target = await authorizationService.findUserForAuthority(userId);
+      const isSelf = target && String(target._id) === String(req.user._id);
+      if (
+        !isSelf &&
+        !authorizationService.canActOnUser(req.user, target, 'manage')
+      ) {
         return res.status(403).json({
           success: false,
           message: 'Insufficient permissions to update this user',

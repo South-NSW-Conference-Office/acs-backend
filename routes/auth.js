@@ -252,6 +252,16 @@ router.post(
 
       const { userId } = req.body;
 
+      // A new invitation replaces the old token and mails a set-password link,
+      // so only for someone the caller manages.
+      const target = await authorizationService.findUserForAuthority(userId);
+      if (!authorizationService.canActOnUser(req.user, target, 'manage')) {
+        return res.status(403).json({
+          success: false,
+          message: 'You do not have permission to invite this user',
+        });
+      }
+
       const user = await User.findById(userId).populate({
         path: 'teamAssignments.teamId',
         populate: { path: 'churchId', select: 'name' },
