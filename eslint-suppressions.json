@@ -14,16 +14,6 @@
       "count": 1
     }
   },
-  "routes/admin/page-content.js": {
-    "acs/mongoose-paths": {
-      "count": 12
-    }
-  },
-  "routes/admin/testimonies.js": {
-    "acs/mongoose-paths": {
-      "count": 12
-    }
-  },
   "routes/churches.js": {
     "acs/no-objectid-isvalid": {
       "count": 2
@@ -63,11 +53,6 @@
   "routes/unions.js": {
     "acs/no-objectid-isvalid": {
       "count": 1
-    }
-  },
-  "services/serviceTypeService.js": {
-    "acs/mongoose-paths": {
-      "count": 8
     }
   },
   "services/teamService.js": {

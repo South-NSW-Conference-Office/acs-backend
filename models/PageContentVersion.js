@@ -43,7 +43,7 @@ pageContentVersionSchema.statics.getVersionHistory = function (
   limit = 20
 ) {
   return this.find({ pageContent: pageContentId })
-    .populate('createdBy', 'firstName lastName email')
+    .populate('createdBy', 'name email')
     .sort({ version: -1 })
     .limit(limit);
 };
@@ -55,7 +55,7 @@ pageContentVersionSchema.statics.getVersion = function (
 ) {
   return this.findOne({ pageContent: pageContentId, version }).populate(
     'createdBy',
-    'firstName lastName email'
+    'name email'
   );
 };
 
