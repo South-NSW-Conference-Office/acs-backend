@@ -1,8 +1,8 @@
 # snswserver API proxy (api.communityservices.org.au), since 2026-11-20: CI no
 # longer touches snswserver. The proxy's compose file + nginx-api-proxy.conf are
 # root-owned on the server in /etc/site-pull/acs-api-proxy/ (deploy/ copies are
-# reference only). Changing the proxy config is a server step: copy the file
-# there with sudo, then run `sudo site-pull acs-api-proxy`.
+# reference only). Changing the proxy config is a server step: write the file
+# there in place with sudo, then reload nginx (deploy/nginx-api-proxy.conf says how).
 #
 # -----------------------------------------------------------------------------
 # acs-backend — CI/CD (Production)
@@ -14,7 +14,8 @@
 #   deploy-backend-gcp    : "release <sha>" on the Google Cloud VM
 #                          adventist-apps-backend, over Tailscale, through a
 #                          forced-command gate (deploy/gcp/README.md).
-#   deploy-backend-legacy : pull-only on kylevps, the original target.
+#   (kylevps, the original target, was dropped 2026-12-11: no traffic since the
+#    API moved behind snswserver.)
 #
 # Which production host gets releases is the repository variable
 # ACS_PRODUCTION_HOST:
@@ -164,36 +165,3 @@ jobs:
             echo "ssh connection failed (attempt $i), retrying in 20s"; sleep 20
           done
           exit "$rc"
-
-  # Original deploy target, kept running in parallel as a fallback until DNS
-  # cuts over to the new infra — remove this job once kylevps is
-  # decommissioned.
-  #
-  # kylevps's stored `docker login ghcr.io` credential is expired (predates
-  # this migration — was already dead when we started), so `docker compose
-  # pull` there fails with "denied" unless a fresh login happens first. Log
-  # in with this run's own ephemeral GITHUB_TOKEN instead of relying on that
-  # stale on-host credential, matching every other deploy job in this repo.
-  deploy-backend-legacy:
-    name: Deploy backend on kylevps (legacy, parallel fallback)
-    needs: build-and-push
-    runs-on: ubuntu-latest
-    environment: acs-backend
-    steps:
-      - name: Deploy to Genesis VPS (legacy)
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ vars.VPS_HOST }}
-          username: ${{ vars.VPS_USERNAME }}
-          key: ${{ vars.VPS_SSH_KEY }}
-          port: ${{ vars.VPS_PORT }}
-          envs: GHCR_TOKEN,GHCR_USER
-          script: |
-            cd /opt/adventist-community-services
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            docker compose pull
-            docker compose up -d --remove-orphans
-            docker image prune -f
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHCR_USER: ${{ github.actor }}
