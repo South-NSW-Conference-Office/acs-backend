@@ -1,0 +1,44 @@
+# ACS production backend on the Google Cloud VM adventist-apps-backend.
+# Installed to /opt/acs-backend/docker-compose.yml by install.sh.
+# The database is adventist-apps-db (10.152.0.3) over TLS, checked against the
+# CA in /etc/mongo-tls/ca.pem. See deploy/gcp/README.md.
+services:
+  backend:
+    # Pinned by acs-release, which writes IMAGE_TAG=<sha> to /opt/acs-backend/.env.
+    image: ghcr.io/south-nsw-conference-office/acs-backend:${IMAGE_TAG:?run sudo /usr/local/sbin/acs-release <sha>}
+    container_name: acs-backend
+    restart: unless-stopped
+    env_file:
+      - .env.backend
+    ports:
+      - "127.0.0.1:5000:5000"
+      # Switch-over step: snswserver reaches the API here over Tailscale.
+      # - "100.107.227.13:5000:5000"
+    volumes:
+      - acs-logs:/app/logs
+      - type: bind
+        source: /etc/mongo-tls/ca.pem
+        target: /etc/mongo-tls/ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:5000/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: journald
+      options:
+        tag: acs-backend
+
+volumes:
+  acs-logs:
+
+networks:
+  default:
+    driver_opts:
+      # tailscale0 MTU is 1280. With the default 1500 bridge, big replies to
+      # snswserver stall (same fix as deploy/docker-compose.morpheus.yml).
+      com.docker.network.driver.mtu: "1280"

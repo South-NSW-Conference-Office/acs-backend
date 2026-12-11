@@ -60,3 +60,5 @@ The Adventist Community Services API. Express and Mongoose, plain CommonJS JavaS
   before you merge anything else.
 - Deploys (`docker-deploy.yml` for `main`, `docker-deploy-staging.yml` for `staging`) queue. They
   never cancel each other.
+- The repository variable `ACS_PRODUCTION_HOST` (`morpheus`, `both` or `gcp`) picks where `main`
+  releases go. Production on Google: `deploy/gcp/README.md`.

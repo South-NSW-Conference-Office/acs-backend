@@ -1,0 +1,3 @@
+# Scripts and config that run on Linux servers keep LF on every checkout.
+deploy/** text eol=lf
+*.sh text eol=lf

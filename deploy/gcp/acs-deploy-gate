@@ -1,0 +1,16 @@
+#!/bin/sh
+# Forced command for the acs-deploy user's CI key on the Google backend VM.
+# The only thing CI may ask for is: release <git-sha>. Everything else is refused.
+set -eu
+set -f
+# shellcheck disable=SC2086
+set -- ${SSH_ORIGINAL_COMMAND:-}
+if [ "$#" -ne 2 ] || [ "$1" != "release" ]; then
+  echo "refused: only 'release <git-sha>' is allowed" >&2
+  logger -t acs-deploy-gate "refused command from ${SSH_CLIENT:-?}" 2>/dev/null || true
+  exit 2
+fi
+case "$2" in
+  *[!0-9a-f]*|"") echo "refused: bad tag" >&2; exit 2 ;;
+esac
+exec sudo -n /usr/local/sbin/acs-release "$2"

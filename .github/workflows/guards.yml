@@ -39,3 +39,5 @@ jobs:
       # Same as the Dockerfile (2e131ba).
       - run: npm install -g npm@11 && npm ci --ignore-scripts
       - run: npm run guards
+      # The Google release gate and script, with a fake docker (Linux: needs flock).
+      - run: bash deploy/gcp/test-locally.sh
