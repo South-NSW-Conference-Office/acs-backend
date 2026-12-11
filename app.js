@@ -1,9 +1,10 @@
-/* eslint-disable no-console */
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 
 const logger = require('./services/loggerService');
+const { rejectQueryOperators } = require('./middleware/rejectQueryOperators');
+const { applyRateLimiters } = require('./middleware/rateLimiter');
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -131,6 +132,9 @@ app.use((error, req, res, next) => {
   next(error);
 });
 
+// A "$" key in a body or query string would reach mongoose as an operator.
+app.use(rejectQueryOperators);
+
 // Request logging middleware
 app.use((req, res, next) => {
   const start = Date.now();
@@ -151,6 +155,9 @@ app.use((req, res, next) => {
 
   next();
 });
+
+// Rate limits on sign-in and account recovery. Before the routes, or they never run.
+applyRateLimiters(app);
 
 // Routes
 const routes = [

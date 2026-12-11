@@ -1,12 +1,2 @@
 {
-  "services/hierarchicalAuthService.js": {
-    "acs/super-admin-via-service": {
-      "count": 6
-    }
-  },
-  "utils/secureQueryBuilder.js": {
-    "acs/super-admin-via-service": {
-      "count": 3
-    }
-  }
 }

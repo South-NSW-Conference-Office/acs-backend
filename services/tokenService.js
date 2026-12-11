@@ -39,6 +39,7 @@ class TokenService {
       userId: user._id,
       email: user.email,
       tokenId: crypto.randomBytes(16).toString('hex'), // Unique token ID for blacklisting
+      issuedAtMs: Date.now(), // see authenticateToken: a password change ends older sessions
     };
 
     // Short-lived access token (15 minutes)
@@ -71,6 +72,7 @@ class TokenService {
       userId: user._id,
       email: user.email,
       tokenId: crypto.randomBytes(16).toString('hex'),
+      issuedAtMs: Date.now(), // see authenticateToken: a password change ends older sessions
     };
 
     return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '24h' });
@@ -103,6 +105,8 @@ class TokenService {
         userId: decoded.userId,
         email: decoded.email,
         tokenId: crypto.randomBytes(16).toString('hex'),
+        // When the session began, so a password change still ends it.
+        issuedAtMs: decoded.issuedAtMs ?? decoded.iat * 1000,
       };
 
       const accessToken = jwt.sign(payload, process.env.JWT_SECRET, {
@@ -219,18 +223,6 @@ class TokenService {
       // Error checking blacklist
       return false;
     }
-  }
-
-  /**
-   * Revoke all tokens for a user
-   * @param {String} userId - User ID
-   * @returns {Promise<void>}
-   */
-  async revokeAllUserTokens() {
-    // TODO: For a complete implementation, add a `tokensRevokedAt` timestamp field
-    // on the User model. During token verification, compare the token's `iat` (issued at)
-    // against `user.tokensRevokedAt`. If `iat < tokensRevokedAt`, reject the token.
-    // This avoids needing to enumerate and individually blacklist every token for a user.
   }
 
   /**

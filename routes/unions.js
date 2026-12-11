@@ -168,6 +168,22 @@ router.get(
       const { includeInactive } = req.query;
       const query = {};
 
+      // Only the union the user's branch sits in (every union for a super admin).
+      // This listed every union to any signed-in user.
+      if (!authorizationService.isSuperAdmin(req.user)) {
+        const userPath = await hierarchicalAuthService.getUserHierarchyPath(req.user);
+        const ownUnionId = userPath?.split('/')[0];
+        if (!ownUnionId || !isObjectIdHex(ownUnionId)) {
+          return res.json({
+            success: true,
+            message: 'Unions retrieved successfully',
+            data: [],
+            count: 0,
+          });
+        }
+        query._id = ownUnionId;
+      }
+
       if (!includeInactive || includeInactive !== 'true') {
         query.isActive = true;
       }

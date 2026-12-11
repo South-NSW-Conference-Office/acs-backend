@@ -230,6 +230,10 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Set on every password write. authenticateToken refuses tokens issued before it.
+    passwordChangedAt: {
+      type: Date,
+    },
   },
   {
     timestamps: true,
@@ -241,14 +245,16 @@ userSchema.virtual('id').get(function () {
   return this._id.toHexString();
 });
 
+// Never leave the model: whoever holds a token can set this user's password.
+const SECRET_FIELDS = ['password', 'emailVerificationToken', 'resetPasswordToken'];
+const dropSecrets = (doc, ret) => {
+  for (const field of SECRET_FIELDS) delete ret[field];
+  return ret;
+};
+
 // Ensure virtual fields are serialized
-userSchema.set('toJSON', {
-  virtuals: true,
-  transform: function (doc, ret) {
-    delete ret.password;
-    return ret;
-  },
-});
+userSchema.set('toJSON', { virtuals: true, transform: dropSecrets });
+userSchema.set('toObject', { transform: dropSecrets });
 
 // Hash password before saving
 userSchema.pre('save', async function (next) {
@@ -259,6 +265,7 @@ userSchema.pre('save', async function (next) {
     this.password = await bcrypt.hash(this.password, salt);
     if (this.password) {
       this.passwordSet = true;
+      this.passwordChangedAt = new Date();
     }
     next();
   } catch (error) {
@@ -287,7 +294,10 @@ userSchema.methods.getAccessibleChurches = async function () {
   const churchIds = [
     ...new Set(
       this.teamAssignments
-        .filter((assignment) => assignment.teamId && assignment.teamId.churchId)
+        .filter(
+          (assignment) =>
+            assignment.status === 'active' && assignment.teamId && assignment.teamId.churchId
+        )
         .map((assignment) => assignment.teamId.churchId._id)
     ),
   ];
@@ -346,8 +356,10 @@ userSchema.methods.getOrganizationalScope = async function () {
   const unions = new Set();
   const hierarchyPaths = [];
 
+  // Only active memberships: a pending invitee is not yet in the team, and its
+  // church counted as theirs.
   this.teamAssignments.forEach((assignment) => {
-    if (assignment.teamId && assignment.teamId.churchId) {
+    if (assignment.status === 'active' && assignment.teamId && assignment.teamId.churchId) {
       const church = assignment.teamId.churchId;
       churches.add(church._id.toString());
       hierarchyPaths.push(assignment.teamId.hierarchyPath);
@@ -362,8 +374,10 @@ userSchema.methods.getOrganizationalScope = async function () {
     }
   });
 
+  // getTeams returns { team, role, ... }, not teams: `t._id` was undefined and
+  // threw for anyone in an active team.
   return {
-    teams: teams.map((t) => t._id.toString()),
+    teams: teams.map((t) => String(t.team?._id ?? t.team)),
     churches: Array.from(churches),
     conferences: Array.from(conferences),
     unions: Array.from(unions),
@@ -392,10 +406,13 @@ userSchema.methods.getPermissionsForTeam = async function (teamId) {
   // ObjectId depending on how the caller loaded the user — unwrap both shapes
   // before comparing. Prior form used `.toString()` directly, which on a
   // populated Document returns the object inspection, not the _id.
+  //
+  // Only an active membership grants anything. A pending invitee got the full
+  // permissions of the role they were invited to.
   const extractId = (ref) => String(ref?._id ?? ref);
   const targetId = extractId(teamId);
   const assignment = this.teamAssignments.find(
-    (team) => extractId(team.teamId) === targetId
+    (team) => extractId(team.teamId) === targetId && team.status === 'active'
   );
 
   if (!assignment) {

@@ -251,6 +251,7 @@ router.post(
 );
 
 // PUT /api/roles/:id - Update role
+const ROLE_FIELDS = ['name', 'displayName', 'level', 'description', 'permissions', 'isActive'];
 router.put(
   '/:id',
   authorize('roles.update'),
@@ -291,7 +292,13 @@ router.put(
       }
 
       const { id } = req.params;
-      const updates = req.body;
+      // The fields validated above, by name. The admin panel sends the whole
+      // role back; hierarchyLevel, canManage, isSystem and quotaLimits are not
+      // edited here.
+      const updates = {};
+      for (const field of ROLE_FIELDS) {
+        if (req.body[field] !== undefined) updates[field] = req.body[field];
+      }
 
       const role = await Role.findById(id);
       if (!role) {

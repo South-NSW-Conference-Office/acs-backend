@@ -214,6 +214,26 @@ router.get('/public', async (req, res) => {
 // Apply authentication to all routes below this line
 router.use(authenticateToken);
 
+/**
+ * The filter for the churches a user may list: every church for a super admin,
+ * their own branch for an org-level admin, plus the churches their active teams
+ * belong to (the team form needs its own church). Null means none: a signed-in
+ * user with no role used to get every church, and conference and union admins
+ * every church in the system.
+ */
+async function churchListScope(user) {
+  const subtree = await hierarchicalAuthService.subtreeFilter(user);
+  if (subtree && Object.keys(subtree).length === 0) return {};
+
+  const teamChurchIds = await hierarchicalAuthService.getActiveTeamChurchIds(user);
+  const branches = [
+    ...(subtree ? [subtree] : []),
+    ...(teamChurchIds.length > 0 ? [{ _id: { $in: teamChurchIds } }] : []),
+  ];
+  if (branches.length === 0) return null;
+  return { $or: branches };
+}
+
 // GET /api/churches - Get paginated churches
 router.get(
   '/',
@@ -261,11 +281,17 @@ router.get(
       );
       const skip = (page - 1) * limit;
 
-      // Build filter — use hierarchy context already resolved by middleware
-      const userLevel = req.userHierarchyLevel;
-      const userPath = req.userHierarchyPath;
+      const scope = await churchListScope(req.user);
+      if (!scope) {
+        return res.json({
+          success: true,
+          message: 'Churches retrieved successfully',
+          data: [],
+          pagination: { page, limit, total: 0, totalPages: 1 },
+        });
+      }
 
-      const filter = {};
+      const filter = { ...scope };
       if (!includeInactive || includeInactive !== 'true')
         filter.isActive = true;
       if (conferenceId) filter.conferenceId = conferenceId;
@@ -275,14 +301,15 @@ router.get(
         filter['location.address.state'] = new RegExp(escapeRegex(state), 'i');
       if (search) {
         const re = new RegExp(escapeRegex(search), 'i');
-        filter.$or = [
-          { name: re },
-          { 'location.address.city': re },
-          { 'location.address.state': re },
+        filter.$and = [
+          {
+            $or: [
+              { name: re },
+              { 'location.address.city': re },
+              { 'location.address.state': re },
+            ],
+          },
         ];
-      }
-      if (userLevel > 1 && userPath) {
-        filter.hierarchyPath = { $regex: `^${escapeRegex(userPath)}` };
       }
 
       // Serve from cache when available
@@ -374,20 +401,17 @@ router.get(
         });
       }
 
-      // Filter based on user's hierarchy access
-      const userLevel = await hierarchicalAuthService.getUserHighestLevel(
-        req.user
+      // Only the user's own branch. `userLevel > 1` left conference and union
+      // admins, and users with no role, unfiltered.
+      const teamChurchIds = await hierarchicalAuthService.getActiveTeamChurchIds(req.user);
+      const visible = await Promise.all(
+        churches.map(
+          async (church) =>
+            teamChurchIds.includes(String(church._id)) ||
+            (await hierarchicalAuthService.isInUserBranch(req.user, church.hierarchyPath))
+        )
       );
-      const userPath = await hierarchicalAuthService.getUserHierarchyPath(
-        req.user
-      );
-
-      if (userLevel > 1 && userPath) {
-        churches = churches.filter(
-          (church) =>
-            church.hierarchyPath && church.hierarchyPath.startsWith(userPath)
-        );
-      }
+      churches = churches.filter((church, i) => visible[i]);
 
       res.json({
         success: true,
@@ -425,20 +449,6 @@ router.get(
         return res.status(404).json({
           success: false,
           message: 'Church not found',
-        });
-      }
-
-      // Enforce hierarchy: non-admins can only see churches in their subtree
-      const userPath = req.userHierarchyPath;
-      const userLevel = req.userHierarchyLevel;
-      if (
-        userLevel > 1 &&
-        userPath &&
-        !church.hierarchyPath?.startsWith(userPath)
-      ) {
-        return res.status(403).json({
-          success: false,
-          message: 'You do not have access to this church',
         });
       }
 

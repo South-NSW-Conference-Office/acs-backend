@@ -2,8 +2,6 @@
 const Union = require('../models/Union');
 const Conference = require('../models/Conference');
 const Church = require('../models/Church');
-const logger = require('./loggerService');
-// const User = require('../models/User');
 
 /**
  * Authorization Service
@@ -25,16 +23,40 @@ class AuthorizationService {
       return true;
     }
 
-    // Check all hierarchical assignments for super_admin role
-    const allAssignments = [
+    return this.liveOrgAssignments(user).some((assignment) =>
+      this.isSuperAdminRole(assignment.role)
+    );
+  }
+
+  /**
+   * Whether an assignment still grants anything: one past its expiresAt does not.
+   * @param {Object} assignment - A union, conference or church assignment
+   * @param {Date} [now]
+   * @returns {Boolean}
+   */
+  isLiveAssignment(assignment, now = new Date()) {
+    return (
+      Boolean(assignment) &&
+      (!assignment.expiresAt || new Date(assignment.expiresAt) > now)
+    );
+  }
+
+  /**
+   * The union, conference and church assignments that still grant something.
+   * Everything that resolves a user's role or place in the hierarchy reads them
+   * through here, so an expired grant counts nowhere (lint:
+   * acs/org-assignments-via-service).
+   * @param {Object} user - User object
+   * @returns {Array} - Live assignments, union first, then conference, then church
+   */
+  liveOrgAssignments(user) {
+    if (!user) return [];
+    const now = new Date();
+    return [
       ...(user.unionAssignments || []),
       ...(user.conferenceAssignments || []),
       ...(user.churchAssignments || []),
-    ];
-
-    return allAssignments.some((assignment) =>
-      this.isSuperAdminRole(assignment.role)
-    );
+    ].filter((assignment) => this.isLiveAssignment(assignment, now));
   }
 
   /**
@@ -73,15 +95,8 @@ class AuthorizationService {
       return true;
     }
 
-    // Check all hierarchical assignments for permission
-    const allAssignments = [
-      ...(user.unionAssignments || []),
-      ...(user.conferenceAssignments || []),
-      ...(user.churchAssignments || []),
-    ];
-
     // Check if user has the specific permission
-    return allAssignments.some(
+    return this.liveOrgAssignments(user).some(
       (assignment) =>
         assignment.role &&
         assignment.role.permissions &&
@@ -106,16 +121,19 @@ class AuthorizationService {
     // Get union IDs from user assignments
     const unionIds = new Set();
 
+    const live = (assignments) =>
+      (assignments || []).filter((assignment) => this.isLiveAssignment(assignment));
+
     // Direct union assignments
     if (user.unionAssignments) {
-      for (const assignment of user.unionAssignments) {
+      for (const assignment of live(user.unionAssignments)) {
         unionIds.add(assignment.union.toString());
       }
     }
 
     // Conference assignments - get their unions
     if (user.conferenceAssignments) {
-      for (const assignment of user.conferenceAssignments) {
+      for (const assignment of live(user.conferenceAssignments)) {
         try {
           const conference = await Conference.findById(assignment.conference);
           if (conference) {
@@ -129,7 +147,7 @@ class AuthorizationService {
 
     // Church assignments - get their unions
     if (user.churchAssignments) {
-      for (const assignment of user.churchAssignments) {
+      for (const assignment of live(user.churchAssignments)) {
         try {
           const church = await Church.findById(assignment.church);
           if (church) {
@@ -213,10 +231,12 @@ class AuthorizationService {
     }
 
     const churchIds = new Set();
+    const live = (assignments) =>
+      (assignments || []).filter((assignment) => this.isLiveAssignment(assignment));
 
     // Union assignments - get all churches in union
     if (user.unionAssignments) {
-      for (const assignment of user.unionAssignments) {
+      for (const assignment of live(user.unionAssignments)) {
         try {
           const conferences = await Conference.find({
             unionId: assignment.union,
@@ -237,7 +257,7 @@ class AuthorizationService {
 
     // Conference assignments - get all churches in conference
     if (user.conferenceAssignments) {
-      for (const assignment of user.conferenceAssignments) {
+      for (const assignment of live(user.conferenceAssignments)) {
         try {
           const churches = await Church.find({
             conferenceId: assignment.conference,
@@ -252,7 +272,7 @@ class AuthorizationService {
 
     // Direct church assignments
     if (user.churchAssignments) {
-      for (const assignment of user.churchAssignments) {
+      for (const assignment of live(user.churchAssignments)) {
         churchIds.add(assignment.church.toString());
       }
     }
@@ -294,115 +314,88 @@ class AuthorizationService {
   }
 
   /**
-   * Check if user can access another user (for viewing, editing, deleting)
-   * @param {Object} user - Requesting user object
-   * @param {String} targetUserId - Target user ID to check access for
-   * @returns {Boolean} - True if user can access the target user
+   * Whether `caller` may act on the user `target`. The one rule for every user
+   * route:
+   *
+   *   read    themselves, or someone whose every role sits in the caller's branch
+   *           at the caller's level or below. Never upward.
+   *   manage  someone whose every role sits in the caller's branch and below the
+   *           caller's role. Never themselves, never a peer.
+   *   assign  as manage, or someone with no role at all yet: the admin panel
+   *           removes a user's old role before it adds the new one.
+   *
+   * A super admin may do anything, and only a super admin may touch one.
+   * Authority comes from the caller's unexpired union, conference and church
+   * roles: reading needs a users.* permission, the rest one beyond users.read. Both users need their roles and the
+   * hierarchyPath of every entity and team populated: authenticateToken and
+   * findUserForAuthority load them so.
+   * @param {Object} caller - The signed-in user
+   * @param {Object|null} target - The user acted on
+   * @param {'read'|'manage'|'assign'} action
+   * @returns {Boolean}
    */
-  async canAccessUser(user, targetUserId) {
+  canActOnUser(caller, target, action) {
+    if (this.isSuperAdmin(caller)) return true;
+    if (!caller || !target) return false;
+    if (idOf(caller) === idOf(target)) return action === 'read';
+    if (this.isSuperAdmin(target)) return false;
+
+    const authority = authorityOf(caller, action, this);
+    const positions = positionsOf(target);
+    if (positions.length === 0) {
+      return action === 'assign' && authority.length > 0;
+    }
+
+    const fits = action === 'read' ? isAtOrBelow : isBelow;
+    return positions.every(
+      (position) =>
+        position.path &&
+        isRole(position.role) &&
+        authority.some(
+          (held) =>
+            isWithin(position.path, held.path) && fits(position.role, held.role)
+        )
+    );
+  }
+
+  /**
+   * Whether `caller` may give `role` at `entity`: inside their branch and below
+   * their own role. Only a super admin may give super_admin.
+   * @param {Object} caller - The signed-in user, populated as for canActOnUser
+   * @param {Object} role - Role document
+   * @param {Object} entity - Union, Conference or Church document
+   * @returns {Boolean}
+   */
+  canGrantRole(caller, role, entity) {
+    if (this.isSuperAdminRole(role)) return this.isSuperAdmin(caller);
+    if (this.isSuperAdmin(caller)) return true;
+    if (!isRole(role) || !entity?.hierarchyPath) return false;
+
+    return authorityOf(caller, 'assign', this).some(
+      (held) =>
+        isWithin(entity.hierarchyPath, held.path) && isBelow(role, held.role)
+    );
+  }
+
+  /**
+   * Load a user the way canActOnUser needs them.
+   * @param {String} userId
+   * @returns {Promise<Object|null>}
+   */
+  async findUserForAuthority(userId) {
+    const User = require('../models/User');
     try {
-      if (!user || !targetUserId) {
-        return false;
-      }
-
-      // Super admin can access all users
-      if (this.isSuperAdmin(user)) {
-        return true;
-      }
-
-      // Users can always access themselves
-      if (user._id.toString() === targetUserId.toString()) {
-        return true;
-      }
-
-      // Load the target user to check their assignments
-      const User = require('../models/User');
-      const targetUser = await User.findById(targetUserId)
-        .populate('unionAssignments.role')
-        .populate('conferenceAssignments.role')
-        .populate('churchAssignments.role');
-
-      if (!targetUser) {
-        return false;
-      }
-
-      // Get the requesting user's accessible entities
-      const accessibleUnions = await this.getUserUnionAccess(user);
-      const accessibleConferences = await this.getUserConferenceAccess(user);
-      const accessibleChurches = await this.getUserChurchAccess(user);
-
-      // Safely build target user assignments array
-      const targetUserAssignments = [];
-
-      // Add union assignments (safely)
-      if (
-        targetUser.unionAssignments &&
-        Array.isArray(targetUser.unionAssignments)
-      ) {
-        for (const assignment of targetUser.unionAssignments) {
-          if (assignment && assignment.union) {
-            targetUserAssignments.push({
-              type: 'union',
-              entityId: assignment.union.toString(),
-            });
-          }
-        }
-      }
-
-      // Add conference assignments (safely)
-      if (
-        targetUser.conferenceAssignments &&
-        Array.isArray(targetUser.conferenceAssignments)
-      ) {
-        for (const assignment of targetUser.conferenceAssignments) {
-          if (assignment && assignment.conference) {
-            targetUserAssignments.push({
-              type: 'conference',
-              entityId: assignment.conference.toString(),
-            });
-          }
-        }
-      }
-
-      // Add church assignments (safely)
-      if (
-        targetUser.churchAssignments &&
-        Array.isArray(targetUser.churchAssignments)
-      ) {
-        for (const assignment of targetUser.churchAssignments) {
-          if (assignment && assignment.church) {
-            targetUserAssignments.push({
-              type: 'church',
-              entityId: assignment.church.toString(),
-            });
-          }
-        }
-      }
-
-      // If target user has no assignments, only super admin or self can access
-      if (targetUserAssignments.length === 0) {
-        return false;
-      }
-
-      // Check if any of the target user's assignments fall within requesting user's scope
-      return targetUserAssignments.some((assignment) => {
-        switch (assignment.type) {
-          case 'union':
-            return accessibleUnions.includes(assignment.entityId);
-          case 'conference':
-            return accessibleConferences.includes(assignment.entityId);
-          case 'church':
-            return accessibleChurches.includes(assignment.entityId);
-          default:
-            return false;
-        }
-      });
+      return await User.findById(userId)
+        .populate('unionAssignments.role conferenceAssignments.role churchAssignments.role')
+        .populate({ path: 'unionAssignments.union', select: 'hierarchyPath' })
+        .populate({ path: 'conferenceAssignments.conference', select: 'hierarchyPath' })
+        .populate({ path: 'churchAssignments.church', select: 'hierarchyPath' })
+        .populate({ path: 'teamAssignments.teamId', select: 'hierarchyPath' });
     } catch (error) {
-      logger.error('Error in canAccessUser:', {
-        error: error.message,
-        stack: error.stack,
-      });
-      return false;
+      // A malformed id names nobody: null, so the route refuses it like any
+      // stranger instead of answering 500.
+      if (error.name === 'CastError') return null;
+      throw error;
     }
   }
 
@@ -429,5 +422,77 @@ class AuthorizationService {
     return false;
   }
 }
+
+// --- Who may act on which user (canActOnUser, canGrantRole) ---
+
+const ASSIGNMENT_LISTS = [
+  ['unionAssignments', 'union'],
+  ['conferenceAssignments', 'conference'],
+  ['churchAssignments', 'church'],
+];
+
+// A team role (leader, coordinator, member) sits below every church role and
+// manages no one.
+const TEAM_ROLE = { hierarchyLevel: 3, canManage: [], permissions: [] };
+
+const idOf = (value) => String(value?._id ?? value);
+
+const isRole = (role) => typeof role?.hierarchyLevel === 'number';
+
+// Every place a user holds a role: the entity's hierarchyPath and the role.
+function positionsOf(user) {
+  const positions = [];
+  for (const [list, entity] of ASSIGNMENT_LISTS) {
+    for (const assignment of user[list] || []) {
+      positions.push({
+        path: assignment[entity]?.hierarchyPath,
+        role: assignment.role,
+        assignment,
+      });
+    }
+  }
+  for (const assignment of user.teamAssignments || []) {
+    positions.push({ path: assignment.teamId?.hierarchyPath, role: TEAM_ROLE });
+  }
+  return positions;
+}
+
+// The positions that let a user take `action` on other users: live
+// (service.isLiveAssignment) union, conference and church roles. A permission
+// scoped to a team (users.read:team) gives nothing here: the team routes check
+// those.
+function authorityOf(user, action, service) {
+  const grants = (permission) =>
+    permission === '*' ||
+    (permission.startsWith('users.') &&
+      !permission.endsWith(':team') &&
+      (action === 'read' || !permission.startsWith('users.read')));
+  return positionsOf(user).filter(
+    ({ path, role, assignment }) =>
+      path &&
+      isRole(role) &&
+      service.isLiveAssignment(assignment) &&
+      (role.permissions || []).some(grants)
+  );
+}
+
+const isWithin = (path, branch) =>
+  path === branch || path.startsWith(`${branch}/`);
+
+// `role` can do strictly less than `than`: a lower level, or the same level and
+// fewer of the levels it manages (church_viewer below church_admin).
+function isBelow(role, than) {
+  if (role.hierarchyLevel !== than.hierarchyLevel) {
+    return role.hierarchyLevel > than.hierarchyLevel;
+  }
+  const manages = role.canManage || [];
+  const theirs = than.canManage || [];
+  return (
+    manages.length < theirs.length &&
+    manages.every((level) => theirs.includes(level))
+  );
+}
+
+const isAtOrBelow = (role, than) => role.hierarchyLevel >= than.hierarchyLevel;
 
 module.exports = new AuthorizationService();

@@ -56,6 +56,49 @@ run(
 );
 
 run(
+  'no-request-body-as-update',
+  [
+    // routes/users.js PUT /:userId after the fix: named fields only.
+    'const updates = {}; for (const field of editable) { if (req.body[field] !== undefined) updates[field] = req.body[field]; } User.findByIdAndUpdate(userId, { $set: updates });',
+    'const { name, email } = req.body; User.findByIdAndUpdate(id, { $set: { name, email } });',
+    'const data = { name: req.body.name }; const doc = new Service(data); Service.create({ title: req.body.title });',
+    'Object.assign({}, defaults, options); map.set(key, req.body); res.set(header, value);',
+    'const updates = req.body; const keys = Object.keys(updates);',
+  ],
+  [
+    // routes/users.js PUT /:userId before the fix: the body, minus a short deny-list.
+    ['const updates = req.body; delete updates.password; User.findByIdAndUpdate(userId, { $set: updates }, { new: true });', 1],
+    ['User.findByIdAndUpdate(id, { $set: req.body });', 1],
+    ['User.findOneAndUpdate({ _id: id }, req.body);', 1],
+    ['const data = { ...req.body, updatedBy: req.user._id }; Team.updateOne({ _id: id }, { $set: data });', 1],
+    ['const data = Object.assign({}, req.body); User.updateMany(filter, data);', 1],
+    // routes/roles.js PUT /:id before the fix.
+    ['const updates = req.body; Object.assign(role, updates); role.save();', 1],
+    ['user.set(req.body); user.save();', 1],
+    ['const user = new User(req.body); Church.create(req.body);', 2],
+  ]
+);
+
+run(
+  'password-policy-on-write',
+  [
+    // routes/users.js POST / after the fix.
+    "router.post('/', async (req, res) => { if (req.body.password) { const check = validatePassword(req.body.password); if (!check.valid) return; } const { name, email, password } = req.body; UserService.createUser({ name, email, password }); });",
+    // routes/auth.js signin compares, it does not store.
+    "router.post('/signin', async (req, res) => { const { email, password } = req.body; const user = User.findOne({ email }); user.comparePassword(password); });",
+    // A password field that does not come from the request.
+    'const { password } = config; const pw = options.password;',
+  ],
+  [
+    // routes/users.js POST / before the fix.
+    ["router.post('/', async (req, res) => { const { name, email, password } = req.body; const userData = { name, email }; if (password) userData.password = password; UserService.createUser(userData); });", 1],
+    ["router.post('/x', (req, res) => { User.create({ email: req.body.email, password: req.body.password }); });", 1],
+    // A check in another function does not count.
+    ["function check(p) { return validatePassword(p); } router.post('/y', (req, res) => { const { password } = req.body; save(password); });", 1],
+  ]
+);
+
+run(
   'authorize-before-user-permissions',
   [
     // c18349d routes/auth.js
@@ -146,6 +189,9 @@ run(
     'const isSystem = role.isSystem || authorizationService.isSuperAdminRole(role);',
     // Levels other than 0, and a 0 that is not a level.
     'if (userLevel > requiredLevel) return; if (count === 0) return;',
+    'switch (level) { case 1: break; } switch (count) { case 0: break; } if (!count) {}',
+    // A per-level table and an explicit missing-level test.
+    'const perms = IMPLICIT_PERMISSIONS_BY_LEVEL[level]; if (role.hierarchyLevel === undefined) {}',
   ],
   [
     // routes/superAdmin.js, routes/media.js, middleware/auth.js before the fix
@@ -174,6 +220,11 @@ run(
     ['if (hierarchyLevel === 0) { permissions = ["*"]; }', 1],
     ['async function gate(req, next) { if (await hierarchicalAuthService.getUserHighestLevel(req.user) === 0) next(); }', 1],
     ['if (level > 0 && userPath) query.hierarchyPath = userPath;', 1],
+    // services/hierarchicalAuthService.js getImplicitPermissions before the fix: the
+    // suppressed `userLevel === 0` hits were found, this one was not.
+    ["switch (level) { case 0: perms.push('*'); break; case 1: break; }", 1],
+    ['if (!userLevel) return next();', 1],
+    ['if (!role.hierarchyLevel && role._id) {}', 1],
   ]
 );
 
@@ -208,5 +259,52 @@ run(
     // Reaching the gate through another module's object.
     ["const hierarchicalAuth = require('../middleware/hierarchicalAuth'); router.get('/x', hierarchicalAuth.requireSuperAdmin);", 1],
     ["router.get('/x', require('../middleware/hierarchicalAuth').authenticateToken);", 1],
+  ]
+);
+
+run(
+  'org-assignments-via-service',
+  [
+    'const live = authorizationService.liveOrgAssignments(user);',
+    // One array on its own, or other spreads.
+    'for (const a of user.churchAssignments || []) {} const all = [...teams, ...services];',
+    'const merged = [...(user.unionAssignments || []), ...extra];',
+  ],
+  [
+    // services/hierarchicalAuthService.js and middleware/auth.js before the fix
+    ['const all = [...(user.unionAssignments || []), ...(user.conferenceAssignments || []), ...(user.churchAssignments || [])];', 1],
+    ['const all = [...user.conferenceAssignments, ...user.churchAssignments];', 1],
+    ['const all = [...(user?.unionAssignments ?? []), ...(user?.churchAssignments ?? [])];', 1],
+  ]
+);
+
+run(
+  'hierarchical-auth-reads-param',
+  [
+    "router.get('/church/:churchId', validateObjectId('churchId'), authenticateToken, authorizeHierarchical('read', 'organization'), handler);",
+    "router.put('/:id', authorizeHierarchical('update', 'church'), handler);",
+    // Lists and creates have no target in the URL.
+    "router.get('/', authorizeHierarchical('read', 'church'), handler); router.post('/', authorizeHierarchical('create', 'church'), handler);",
+    "router.get('/:slug', authorize('teams.read'), handler);",
+  ],
+  [
+    // routes/teams.js and routes/servicesHierarchical.js, had churchId not been read
+    ["router.get('/conference/:conferenceId', authenticateToken, authorizeHierarchical('read', 'conference'), handler);", 1],
+    ["router.delete('/by-church/:church', authorizeHierarchical('delete', 'church'), handler);", 1],
+  ]
+);
+
+run(
+  'no-context-header',
+  [
+    'const teamId = req.params.teamId;',
+    "const organizationId = req.headers['x-organization-id']; const agent = req.get('User-Agent');",
+    "res.set('X-Team-Id', teamId);",
+  ],
+  [
+    // middleware/auth.js authorizeWithTeam and authorize() before the fix
+    ["const teamId = req.headers['x-team-id'] || req.params.teamId || req.body.teamId;", 1],
+    ["req.unionId = req.headers['x-union-id'] || null; req.churchId = req.headers['X-Church-Id'];", 2],
+    ["const conferenceId = req.get('X-Conference-Id'); const teamId = req.header('x-team-id');", 2],
   ]
 );

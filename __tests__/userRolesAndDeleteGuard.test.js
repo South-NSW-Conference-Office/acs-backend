@@ -28,25 +28,46 @@ jest.mock('../models/User', () =>
 jest.mock('../models/Role', () =>
   require('./helpers/fakeModel').fakeModel()
 );
+// Unions, conferences and churches in one store: only their hierarchyPath matters.
+const mockOrg = require('./helpers/fakeModel').fakeModel([
+  { _id: 'u1', hierarchyPath: 'u1' },
+  { _id: 'conf1', hierarchyPath: 'u1/conf1' },
+  { _id: 'ch1', hierarchyPath: 'u1/conf1/ch1' },
+]);
 
 const User = require('../models/User');
 const Role = require('../models/Role');
-const authorizationService = require('../services/authorizationService');
 const usersRouter = require('../routes/users');
 
 const app = express();
 app.use(express.json());
 app.use('/api/users', usersRouter);
 
-const SUPER_ADMIN = { _id: 'role-super-admin', name: 'super_admin' };
+const SUPER_ADMIN = {
+  _id: 'role-super-admin',
+  name: 'super_admin',
+  hierarchyLevel: 0,
+  canManage: [1, 2, 3, 4],
+  permissions: ['*'],
+};
 const CONFERENCE_ADMIN = {
   _id: 'role-conference-admin',
   name: 'conference_admin',
+  hierarchyLevel: 1,
+  canManage: [2, 3, 4],
+  permissions: ['users.manage:subordinate'],
 };
-const CHURCH_ADMIN = { _id: 'role-church-admin', name: 'church_admin' };
+const CHURCH_ADMIN = {
+  _id: 'role-church-admin',
+  name: 'church_admin',
+  hierarchyLevel: 2,
+  canManage: [3, 4],
+  permissions: ['users.manage:own'],
+};
 
 for (const level of ['union', 'conference', 'church']) {
   User.refs[`${level}Assignments.role`] = Role;
+  User.refs[`${level}Assignments.${level}`] = mockOrg;
 }
 
 function user(id, fields = {}) {
@@ -63,10 +84,12 @@ function user(id, fields = {}) {
   };
 }
 
-// A conference admin whose conference holds ch1, so canAccessUser lets them
-// reach anyone with a role at ch1.
+// A conference admin whose conference holds ch1, so they manage anyone whose
+// roles all sit at ch1 below conference level.
 const conferenceAdmin = user('conference-admin', {
-  conferenceAssignments: [{ conference: 'conf1', role: CONFERENCE_ADMIN }],
+  conferenceAssignments: [
+    { conference: { _id: 'conf1', hierarchyPath: 'u1/conf1' }, role: CONFERENCE_ADMIN },
+  ],
 });
 const superAdmin = user('super-admin', { isSuperAdmin: true });
 
@@ -85,29 +108,26 @@ beforeEach(() => {
       churchAssignments: [{ church: 'ch1', role: CHURCH_ADMIN._id }],
     }),
   ]);
-  jest.spyOn(authorizationService, 'canAccessUser').mockResolvedValue(true);
 });
-
-afterEach(() => jest.restoreAllMocks());
 
 const stillThere = (id) => User.docs.some((u) => u._id === id);
 
 describe('GET /api/users/:userId/roles', () => {
   it("answers with the user's role assignments", async () => {
-    mockState.caller = conferenceAdmin;
+    mockState.caller = superAdmin;
 
     const res = await request(app).get('/api/users/assigned/roles');
 
     expect(res.status).toBe(200);
     expect(res.body.unionAssignments).toEqual([
       expect.objectContaining({
-        union: 'u1',
+        union: expect.objectContaining({ _id: 'u1' }),
         role: expect.objectContaining({ name: 'super_admin' }),
       }),
     ]);
     expect(res.body.churchAssignments).toEqual([
       expect.objectContaining({
-        church: 'ch1',
+        church: expect.objectContaining({ _id: 'ch1' }),
         role: expect.objectContaining({ name: 'church_admin' }),
       }),
     ]);

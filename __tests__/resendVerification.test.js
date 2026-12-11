@@ -42,9 +42,13 @@ jest.mock('../services/tokenService', () => ({
 }));
 
 jest.mock('../models/User', () => ({
-  findById: () => ({
-    populate: async () => mockState.target,
-  }),
+  findById: () => {
+    const chain = {
+      populate: () => chain,
+      then: (resolve) => resolve(mockState.target),
+    };
+    return chain;
+  },
 }));
 
 const authRouter = require('../routes/auth');
@@ -120,6 +124,28 @@ describe('POST /api/auth/resend-verification', () => {
 
     expect(res.status).toBe(403);
     expect(mockState.emailed).toBe(false);
+  });
+
+  it('refuses a church admin whose church the invitee is not in', async () => {
+    const churchAdminRole = { name: 'church_admin', hierarchyLevel: 2, canManage: [3, 4], permissions: ['users.manage:own'] };
+    mockState.user = {
+      _id: 'church-admin',
+      teamAssignments: [],
+      unionAssignments: [],
+      conferenceAssignments: [],
+      churchAssignments: [{ church: { _id: 'chA', hierarchyPath: 'uA/cA/chA' }, role: churchAdminRole }],
+    };
+    mockState.target = targetUser({
+      churchAssignments: [{ church: { _id: 'chB', hierarchyPath: 'uB/cB/chB' }, role: churchAdminRole }],
+    });
+
+    const res = await request(app)
+      .post('/api/auth/resend-verification')
+      .send({ userId: VALID_ID });
+
+    expect(res.status).toBe(403);
+    expect(mockState.emailed).toBe(false);
+    expect(mockState.saved).toBe(false);
   });
 
   it('rejects an already-verified user', async () => {
