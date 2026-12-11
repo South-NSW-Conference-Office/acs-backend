@@ -412,7 +412,7 @@ teamSchema.statics.getTeamsByUser = async function (userId) {
   const teamIds = user.teamAssignments.map((a) => a.teamId);
 
   return this.find({ _id: { $in: teamIds } })
-    .populate('churchId', 'name type hierarchyPath')
+    .populate('churchId', 'name hierarchyPath')
     .populate('leaderId', 'name email')
     .populate('createdBy', 'name email')
     .lean();

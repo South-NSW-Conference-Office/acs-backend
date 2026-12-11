@@ -3,7 +3,6 @@ const Service = require('../models/Service');
 const Team = require('../models/Team');
 // const ServiceEvent = require('../models/ServiceEvent');
 // const VolunteerRole = require('../models/VolunteerRole');
-const Story = require('../models/Story');
 const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const authorizationService = require('../services/authorizationService');
 
@@ -249,69 +248,22 @@ function requireServicePermission(permission) {
 }
 
 /**
- * Middleware to check story permissions
+ * A Service filter for the services a user may manage: every service for a
+ * super admin, otherwise the services of the teams getManageableTeams returns.
+ * Anything that belongs to a service (volunteer opportunities, stories) is
+ * scoped through this too.
  */
-function requireStoryPermission(permission) {
-  return async (req, res, next) => {
-    try {
-      const { user } = req;
-      const { teamId } = req.body;
-      const { storyId } = req.params;
+async function getServiceScopeQuery(user) {
+  if (authorizationService.isSuperAdmin(user)) return {};
 
-      if (!user) {
-        return res.status(401).json({ error: 'Authentication required' });
-      }
+  const teams = await getManageableTeams(user);
+  const teamIds = teams.map((team) => team._id);
 
-      let teamIdToCheck = teamId;
+  if (teamIds.length === 0) {
+    return { _id: { $in: [] } };
+  }
 
-      if (storyId && !teamIdToCheck) {
-        const story = await Story.findById(storyId).select('teamId');
-        if (!story) {
-          return res.status(404).json({ error: 'Story not found' });
-        }
-        teamIdToCheck = story.teamId;
-      }
-
-      if (!teamIdToCheck) {
-        return res.status(400).json({ error: 'Team ID required' });
-      }
-
-      // Use 'stories' permission namespace
-      const storyPermission = permission.replace('services', 'stories');
-      const hasPermission = await canManageService(
-        user,
-        teamIdToCheck,
-        storyPermission
-      );
-
-      if (!hasPermission) {
-        return res.status(403).json({
-          error: 'Insufficient permissions',
-          required: storyPermission,
-          teamId: teamIdToCheck,
-        });
-      }
-
-      req.authorizedTeamId = teamIdToCheck;
-      next();
-    } catch (error) {
-      // Permission check error
-      res.status(500).json({ error: 'Permission check failed' });
-    }
-  };
-}
-
-/**
- * Get all services user can manage
- */
-async function getManageableServices(user) {
-  if (!user) return [];
-
-  const manageableTeamIds = await getManageableTeams(user);
-
-  return Service.find({
-    teamId: { $in: manageableTeamIds.map((team) => team._id) },
-  });
+  return { teamId: { $in: teamIds } };
 }
 
 module.exports = {
@@ -321,7 +273,6 @@ module.exports = {
   canDeleteContent,
   filterServicesByPermission,
   getManageableTeams,
-  getManageableServices,
+  getServiceScopeQuery,
   requireServicePermission,
-  requireStoryPermission,
 };

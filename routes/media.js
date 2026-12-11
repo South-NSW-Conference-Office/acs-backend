@@ -1,4 +1,5 @@
 const express = require('express');
+const authorizationService = require('../services/authorizationService');
 const { query, param, validationResult } = require('express-validator');
 const MediaFile = require('../models/MediaFile');
 const {
@@ -103,7 +104,7 @@ router.get(
       let total;
 
       // Check if user is super admin
-      const isCurrentUserSuperAdmin = req.user.isSuperAdmin === true;
+      const isCurrentUserSuperAdmin = authorizationService.isSuperAdmin(req.user);
 
       if (isCurrentUserSuperAdmin) {
         // Super admin sees all files
@@ -179,7 +180,7 @@ router.get(
 // GET /api/media/stats - Get storage statistics
 router.get('/stats', authorize('media.read'), async (req, res) => {
   try {
-    const isCurrentUserSuperAdmin = req.user.isSuperAdmin === true;
+    const isCurrentUserSuperAdmin = authorizationService.isSuperAdmin(req.user);
 
     // Get stats for current user or all files (if super admin)
     const userId = isCurrentUserSuperAdmin ? null : req.user.id;
@@ -237,7 +238,7 @@ router.get(
       }
 
       // Check access permissions
-      const isCurrentUserSuperAdmin = req.user.isSuperAdmin === true;
+      const isCurrentUserSuperAdmin = authorizationService.isSuperAdmin(req.user);
       const isOwner = mediaFile.uploadedBy._id.toString() === req.user.id;
 
       if (!isCurrentUserSuperAdmin && !isOwner) {
@@ -300,7 +301,7 @@ router.put(
       }
 
       // Check access permissions
-      const isCurrentUserSuperAdmin = req.user.isSuperAdmin === true;
+      const isCurrentUserSuperAdmin = authorizationService.isSuperAdmin(req.user);
       const isOwner = mediaFile.uploadedBy.toString() === req.user.id;
 
       if (!isCurrentUserSuperAdmin && !isOwner) {
@@ -359,7 +360,7 @@ router.delete(
       const { id } = req.params;
 
       // Use storage service delete method which includes permission checks
-      const isCurrentUserSuperAdmin = req.user.isSuperAdmin === true;
+      const isCurrentUserSuperAdmin = authorizationService.isSuperAdmin(req.user);
 
       if (isCurrentUserSuperAdmin) {
         // Super admin can delete any file
@@ -437,7 +438,7 @@ router.post(
         });
       }
 
-      const isCurrentUserSuperAdmin = req.user.isSuperAdmin === true;
+      const isCurrentUserSuperAdmin = authorizationService.isSuperAdmin(req.user);
       const results = {
         deleted: [],
         failed: [],

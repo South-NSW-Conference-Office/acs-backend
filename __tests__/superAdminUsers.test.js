@@ -23,6 +23,7 @@ jest.mock('../middleware/auth', () => ({
     req.user = { _id: 'caller', isSuperAdmin: true };
     next();
   },
+  requireSuperAdmin: jest.requireActual('../middleware/auth').requireSuperAdmin,
 }));
 
 jest.mock('../middleware/auditLog', () => ({

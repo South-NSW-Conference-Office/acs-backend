@@ -411,7 +411,7 @@ auditLogSchema.statics.getSecurityEvents = async function (options = {}) {
     ],
   })
     .sort({ timestamp: -1 })
-    .populate('actor.userId', 'name email hierarchyLevel')
+    .populate('actor.userId', 'name email')
     .lean();
 };
 

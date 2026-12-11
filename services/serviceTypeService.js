@@ -19,8 +19,8 @@ class ServiceTypeService {
 
     return await ServiceType.find(query)
       .sort(filters.sort || 'displayOrder name')
-      .populate('createdBy', 'firstName lastName')
-      .populate('updatedBy', 'firstName lastName');
+      .populate('createdBy', 'name')
+      .populate('updatedBy', 'name');
   }
 
   async getActiveServiceTypes() {
@@ -29,8 +29,8 @@ class ServiceTypeService {
 
   async getServiceTypeById(id) {
     const serviceType = await ServiceType.findOne({ _id: id, deletedAt: null })
-      .populate('createdBy', 'firstName lastName')
-      .populate('updatedBy', 'firstName lastName');
+      .populate('createdBy', 'name')
+      .populate('updatedBy', 'name');
 
     if (!serviceType) {
       throw new AppError('Service type not found', 404);

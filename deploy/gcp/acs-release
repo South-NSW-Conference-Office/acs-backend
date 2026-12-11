@@ -1,0 +1,57 @@
+#!/bin/bash
+# Release the ACS production backend on the Google Cloud VM at one image tag.
+# Root-owned. Pins the tag as IMAGE_TAG in /opt/acs-backend/.env, so a plain
+# `docker compose up -d` there keeps running the released image.
+# Called by CI as: ssh acs-deploy@100.107.227.13 "release <sha>"  (via acs-deploy-gate + sudo)
+# Manual release or rollback: sudo /usr/local/sbin/acs-release <sha>
+set -euo pipefail
+TAG="${1:-}"
+[[ "$TAG" =~ ^[0-9a-f]{7,40}$ ]] || { echo "usage: acs-release <git-sha>" >&2; exit 2; }
+
+DIR=${ACS_DIR:-/opt/acs-backend}
+REPO=ghcr.io/south-nsw-conference-office/acs-backend
+CONTAINER=acs-backend
+LOG=${ACS_RELEASE_LOG:-/var/log/acs-release.log}
+# The portal's read-only GHCR token (root-only) can read this package too.
+export DOCKER_CONFIG=${ACS_DOCKER_CONFIG:-/opt/login-adventistbot/.docker}
+export IMAGE_TAG="$TAG"
+cd "$DIR"
+log() { echo "$(date -Is) $*" | tee -a "$LOG"; }
+
+exec 9>"${ACS_RELEASE_LOCK:-/run/acs-release.lock}"
+flock -w 600 9 || { echo "another release is running" >&2; exit 1; }
+log "start $TAG by ${SUDO_USER:-root}"
+
+for i in 1 2 3 4; do
+  docker compose pull && break
+  [ "$i" = 4 ] && { log "pull failed for $TAG" >&2; exit 1; }
+  sleep $((i * ${ACS_RETRY_SECONDS:-15}))
+done
+
+# Pin the tag before `up`, so a crash after this converges forward on the next
+# `docker compose up -d`. Temp file + mv: .env is always the old or the new one.
+touch .env
+grep -v '^IMAGE_TAG=' .env > .env.tmp || true
+echo "IMAGE_TAG=$TAG" >> .env.tmp
+mv .env.tmp .env
+
+docker compose up -d --remove-orphans
+
+running="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER")"
+[ "$running" = "$REPO:$TAG" ] || { log "DEPLOY VERIFICATION FAILED: running $running" >&2; exit 1; }
+
+# The compose healthcheck starts after 30s and runs every 30s.
+for i in $(seq 1 36); do
+  health="$(docker inspect -f '{{.State.Health.Status}}' "$CONTAINER")"
+  [ "$health" = healthy ] && break
+  [ "$i" = 36 ] && { log "NOT HEALTHY after 3 minutes: $running is $health" >&2; exit 1; }
+  sleep "${ACS_HEALTH_POLL_SECONDS:-5}"
+done
+log "end $TAG by ${SUDO_USER:-root}: serving $running, healthy"
+
+# Keep the 3 newest sha-tagged images; never one a container uses. Cleanup
+# never fails a release that is already serving: no old images is fine.
+in_use="$(docker ps -a --format '{{.Image}}')"
+{ docker images --format '{{.Repository}}:{{.Tag}}' "$REPO" | grep -E ':[0-9a-f]{7}$' || true; } | tail -n +4 |
+  while read -r image; do printf '%s\n' "$in_use" | grep -qxF "$image" || docker rmi "$image" >/dev/null 2>&1 || true; done
+docker image prune -f >/dev/null 2>&1 || true
