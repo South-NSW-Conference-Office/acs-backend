@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 const bcrypt = require('bcryptjs');
 const { TEAM_ROLES } = require('../utils/teamRoles');
 const { storedEmail } = require('../utils/email');
@@ -162,9 +163,7 @@ const userSchema = new mongoose.Schema(
       default: false,
     },
     avatar: {
-      url: {
-        type: String,
-      },
+      url: webUrl(),
       key: {
         type: String,
       },

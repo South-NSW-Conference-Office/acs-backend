@@ -92,7 +92,8 @@ router.put('/', authenticateToken, requireSuperAdmin, async (req, res) => {
           updatedAt: new Date(),
           updatedBy: req.user.id,
         },
-      }
+      },
+      { runValidators: true }
     );
 
     res.json({

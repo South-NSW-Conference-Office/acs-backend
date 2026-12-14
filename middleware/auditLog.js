@@ -201,7 +201,9 @@ async function logAuditEntry({
       targetResource,
       targetId,
       statusCode: res.statusCode,
-      ipAddress: getClientIp(req),
+      // Never the forwarding header as typed: req.ip trusts it only as far
+      // as app.js's 'trust proxy' does.
+      ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
       requestBody:
         Object.keys(sanitizedBody).length > 0 ? sanitizedBody : undefined,
@@ -274,58 +276,7 @@ function sanitizeObject(obj, sensitiveFields) {
   return sanitized;
 }
 
-/**
- * Get client IP address
- */
-function getClientIp(req) {
-  return (
-    req.headers['x-forwarded-for']?.split(',')[0] ||
-    req.headers['x-real-ip'] ||
-    req.connection?.remoteAddress ||
-    req.socket?.remoteAddress ||
-    req.ip
-  );
-}
-
-/**
- * Query audit logs with filters
- */
-async function queryAuditLogs(filters = {}) {
-  const {
-    userId,
-    action,
-    targetResource,
-    targetId,
-    startDate,
-    endDate,
-    limit = 100,
-    skip = 0,
-  } = filters;
-
-  const query = {};
-
-  if (userId) query.userId = userId;
-  if (action) query.action = new RegExp(action, 'i');
-  if (targetResource) query.targetResource = targetResource;
-  if (targetId) query.targetId = targetId;
-
-  if (startDate || endDate) {
-    query.createdAt = {};
-    if (startDate) query.createdAt.$gte = startDate;
-    if (endDate) query.createdAt.$lte = endDate;
-  }
-
-  return AuditLog.find(query)
-    .populate('userId', 'name email')
-    .populate('organizationContext', 'name type')
-    .sort({ createdAt: -1 })
-    .limit(limit)
-    .skip(skip)
-    .lean();
-}
-
 module.exports = {
   auditLogMiddleware,
   AuditLog,
-  queryAuditLogs,
 };

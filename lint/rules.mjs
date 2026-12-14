@@ -1209,6 +1209,148 @@ const emailOneForm = {
   },
 };
 
+// PUT /api/services/:id wrote with findByIdAndUpdate and no runValidators, and
+// mongoose checks an update against the schema only when asked. A church admin
+// stored a 9,000,000-character description (limit 2000), a 5,000-character name
+// and an unknown service type, and the public services list grew from 1.8 KB to
+// 9 MB.
+const UPDATE_CALLS = new Set(['findByIdAndUpdate', 'findOneAndUpdate', 'updateOne', 'updateMany', 'replaceOne', 'findOneAndReplace']);
+
+const runsValidators = (arg) =>
+  arg?.type === 'ObjectExpression' &&
+  arg.properties.some(
+    (p) => p.type === 'Property' && !p.computed && (p.key.name ?? p.key.value) === 'runValidators' && p.value.value === true
+  );
+
+const updateRunsValidators = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-data)', 'An update call runs the schema validators.'),
+    messages: {
+      validators:
+        "{{name}} skips the schema's validators unless asked, so lengths, enums and custom checks never run. Pass { runValidators: true } in its options.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const name = calleeName(node);
+        if (node.callee.type !== 'MemberExpression' || !UPDATE_CALLS.has(name)) return;
+        if (!node.arguments.some(runsValidators)) context.report({ node, messageId: 'validators', data: { name } });
+      },
+    };
+  },
+};
+
+// A service's contactInfo.website was a bare String, so a team leader stored
+// "javascript:fetch(...)" and the public site served it as a link. Every schema
+// path that holds a link or an image address is declared with webUrl()
+// (utils/webUrl.js), which takes http(s) only.
+const URL_PATH = /(url|website|link|href|image|thumbnail)$/i;
+
+const isStringPath = (value) =>
+  (value.type === 'Identifier' && value.name === 'String') ||
+  (value.type === 'ObjectExpression' &&
+    value.properties.some(
+      (p) => p.type === 'Property' && (p.key.name ?? p.key.value) === 'type' && p.value.type === 'Identifier' && p.value.name === 'String'
+    ));
+
+const webUrlPaths = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-data)', 'A schema path holding a link is declared with webUrl().'),
+    messages: {
+      plain:
+        "'{{name}}' holds a link a page puts in an href or src, and a bare String takes javascript: too. Declare it with webUrl() from utils/webUrl.js, which takes http(s) only.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      Property(node) {
+        const name = node.computed ? null : (node.key.name ?? node.key.value);
+        if (typeof name === 'string' && URL_PATH.test(name) && isStringPath(node.value)) {
+          context.report({ node, messageId: 'plain', data: { name } });
+        }
+      },
+    };
+  },
+};
+
+// services/emailService.js built its HTML mails with plain template strings, so
+// `Hello ${user.name},` put a church admin's own headings and links into a real
+// ACS invitation. An HTML mail is built with the html tag (utils/html.js), which
+// escapes every value; raw() takes only a fixed fragment of our own markup.
+const isStaticString = (node) =>
+  (node?.type === 'Literal' && typeof node.value === 'string') ||
+  (node?.type === 'TemplateLiteral' && node.expressions.length === 0);
+
+const htmlMailEscaped = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-data)', 'HTML mail is built with the html tag, which escapes every value.'),
+    messages: {
+      untagged:
+        'This HTML puts values in as markup, so a name like "</p><a href=...>" becomes part of the mail. Build it with the html tag from utils/html.js, which escapes every value.',
+      raw: 'raw() puts its argument in as markup. Give it a fixed string of our own markup; anything a person typed goes in through the html tag as text.',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      Property(node) {
+        if (node.parent.type !== 'ObjectExpression' || node.computed || (node.key.name ?? node.key.value) !== 'html') return;
+        // module.exports = { html } hands out the tag; it is not a mail.
+        const holder = node.parent.parent;
+        if (holder.type === 'AssignmentExpression' && context.sourceCode.getText(holder.left) === 'module.exports') return;
+        const value = node.value;
+        const tagged = value.type === 'TaggedTemplateExpression' && value.tag.type === 'Identifier' && value.tag.name === 'html';
+        if (!tagged && !isStaticString(value)) context.report({ node: value, messageId: 'untagged' });
+      },
+      CallExpression(node) {
+        if (node.callee.type === 'Identifier' && node.callee.name === 'raw' && !isStaticString(node.arguments[0])) {
+          context.report({ node, messageId: 'raw' });
+        }
+      },
+    };
+  },
+};
+
+// middleware/auditLog.js and routes/superAdmin.js wrote the first X-Forwarded-For
+// value into AuditLog.ipAddress, so whoever made the request chose the address the
+// audit trail shows. req.ip reads the header only as far as app.js trusts the proxy.
+const CLIENT_IP_HEADER = /^x-(forwarded-for|real-ip)$/i;
+
+const clientIpFromReqIp = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-data)', "Take the caller's address from req.ip, never a forwarding header."),
+    messages: {
+      header:
+        "Anyone can send '{{name}}', so it names whatever address the caller likes. Use req.ip: Express reads the header only as far as app.js's 'trust proxy' allows.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const report = (node, name) => context.report({ node, messageId: 'header', data: { name } });
+    return {
+      // req.headers['x-forwarded-for']
+      MemberExpression(node) {
+        const name = node.computed ? stringValue(node.property) : null;
+        if (name && CLIENT_IP_HEADER.test(name) && node.object.type === 'MemberExpression' && memberName(node.object) === 'headers') {
+          report(node, name);
+        }
+      },
+      // req.get('X-Forwarded-For'), req.header('x-real-ip')
+      CallExpression(node) {
+        const name = stringValue(node.arguments[0]);
+        if (name && CLIENT_IP_HEADER.test(name) && ['get', 'header'].includes(calleeName(node))) report(node, name);
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -1236,6 +1378,10 @@ export const plugin = {
     'secret-not-in-url': secretNotInUrl,
     'log-route-not-url': logRouteNotUrl,
     'email-one-form': emailOneForm,
+    'update-runs-validators': updateRunsValidators,
+    'web-url-paths': webUrlPaths,
+    'html-mail-escaped': htmlMailEscaped,
+    'client-ip-from-req-ip': clientIpFromReqIp,
   },
 };
 

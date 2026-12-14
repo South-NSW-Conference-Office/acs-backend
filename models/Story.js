@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 
 const storySchema = new mongoose.Schema(
   {
@@ -46,26 +47,23 @@ const storySchema = new mongoose.Schema(
       organization: String,
     },
     featuredImage: {
-      url: {
-        type: String,
-        required: true,
-      },
+      url: webUrl({ required: true }),
       alt: String,
       caption: String,
       credit: String,
     },
     gallery: [
       {
-        url: String,
+        url: webUrl(),
         alt: String,
         caption: String,
         credit: String,
       },
     ],
     video: {
-      url: String,
+      url: webUrl(),
       embedCode: String,
-      thumbnail: String,
+      thumbnail: webUrl(),
       duration: String,
     },
     highlightedQuote: {
@@ -77,7 +75,7 @@ const storySchema = new mongoose.Schema(
         quote: String,
         author: String,
         role: String,
-        image: String,
+        image: webUrl(),
       },
     ],
     callToAction: {
@@ -87,7 +85,7 @@ const storySchema = new mongoose.Schema(
       },
       text: String,
       buttonText: String,
-      link: String,
+      link: webUrl(),
     },
     relatedServices: [
       {
@@ -160,7 +158,7 @@ const storySchema = new mongoose.Schema(
       metaTitle: String,
       metaDescription: String,
       keywords: [String],
-      ogImage: String,
+      ogImage: webUrl(),
     },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

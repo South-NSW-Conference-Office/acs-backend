@@ -6,10 +6,12 @@
 // not have therefore matches what MongoDB would match: `{ 'organizations.role':
 // id }` finds nobody, and `{ teamId: { $exists: false } }` finds everybody.
 //
-// populate(path, select) swaps an id for the document it names when the test
-// registered the target model under that path in `refs`, keeping only the
-// selected fields (plus _id) as mongoose does. It does not reproduce mongoose's
-// refusal to populate a path the schema lacks; acs/mongoose-paths checks that.
+// select(fields) keeps only the named fields (plus _id), dotted paths included,
+// as mongoose does, so a test sees what a route sends. populate(path, select)
+// swaps an id for the document it names when the test registered the target
+// model under that path in `refs`, keeping only the selected fields the same
+// way. It does not reproduce mongoose's refusal to populate a path the schema
+// lacks; acs/mongoose-paths checks that.
 const sift = require('sift').default;
 
 const sameId = (a, b) => String(a?._id ?? a) === String(b?._id ?? b);
@@ -53,12 +55,16 @@ function fakeModel(initialDocs = [], refs = {}) {
   const query = (read) => {
     const populates = [];
     let pick = null;
+    let selected;
     const chain = {
       populate: (arg, select) => {
         populates.push(select ? { path: arg, select } : arg);
         return chain;
       },
-      select: () => chain,
+      select: (fields) => {
+        selected = fields;
+        return chain;
+      },
       sort: () => chain,
       skip: () => chain,
       limit: () => chain,
@@ -72,7 +78,7 @@ function fakeModel(initialDocs = [], refs = {}) {
           const found = read();
           const docs = (Array.isArray(found) ? found : [found])
             .filter(Boolean)
-            .map(asDocument);
+            .map((d) => asDocument(selected === undefined ? d : pickFields(d, selected)));
           for (const doc of docs) {
             for (const arg of populates) populateInto(model, doc, arg);
           }
@@ -146,19 +152,31 @@ function replaceRef(holder, parts, resolve) {
   holder[head] = Array.isArray(value) ? value.map(step) : step(value);
 }
 
-// Keeps _id and the fields a populate select names ('name email'); a select of
-// exclusions ('-password') drops those fields instead.
+// Keeps _id and the fields a select names ('name email', 'banner.url'); a select
+// of exclusions ('-password') drops those fields instead. One that adds a hidden
+// field ('+token') or is an object keeps everything.
 function pickFields(found, select) {
   const fields = typeof select === 'string' ? select.split(/\s+/).filter(Boolean) : [];
-  if (fields.length === 0) return { ...found };
+  if (fields.length === 0 || fields.some((field) => field.startsWith('+'))) return { ...found };
   if (fields.every((field) => field.startsWith('-'))) {
     const copy = { ...found };
     for (const field of fields) delete copy[field.slice(1)];
     return copy;
   }
   const picked = { _id: found._id };
-  for (const field of fields) if (field in found) picked[field] = found[field];
+  for (const field of fields) copyPath(found, picked, field.split('.'));
   return picked;
+}
+
+function copyPath(from, to, [head, ...rest]) {
+  const value = from[head];
+  if (value === undefined) return;
+  if (rest.length === 0 || value === null || typeof value !== 'object' || Array.isArray(value)) {
+    to[head] = value;
+    return;
+  }
+  to[head] = to[head] ?? {};
+  copyPath(value, to[head], rest);
 }
 
 function populateInto(model, doc, arg) {

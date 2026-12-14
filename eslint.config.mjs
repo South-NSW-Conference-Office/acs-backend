@@ -71,6 +71,12 @@ export default [
     files: ['security/attacks/**'],
     rules: { 'no-console': 'off', 'acs/super-admin-via-service': 'off' },
   },
+  // Operator-run data scripts and test fixtures never carry a request's input, and the
+  // fixtures plant rows the schema would refuse on purpose.
+  {
+    files: ['migrations/**', 'scripts/**', '__tests__/**', 'security/attacks/**'],
+    rules: { 'acs/update-runs-validators': 'off' },
+  },
   // Team.addMember is the primitive; whoever calls it checks canAddToTeam. Fixtures plant rows.
   {
     files: ['models/**', '__tests__/**', 'security/attacks/**'],

@@ -539,3 +539,87 @@ run(
     ['const twin = User.exists({ email: req.body.email.toLowerCase() });', 1],
   ]
 );
+
+run(
+  'update-runs-validators',
+  [
+    // routes/servicesHierarchical.js PUT /:id after the fix
+    'Service.findByIdAndUpdate(service._id, { $set: dotUpdates }, { runValidators: true });',
+    // routes/conferences.js, already right
+    'Conference.findByIdAndUpdate(id, { $set: updatePayload }, { new: true, runValidators: true });',
+    // A document's own updateOne takes its options second.
+    "doc.updateOne({ $set: { name } }, { runValidators: true });",
+    'Role.findOneAndUpdate({ name }, data, { upsert: true, new: true, runValidators: true });',
+    // Not an update call.
+    'Service.findById(id); updateOne(filter, update);',
+  ],
+  [
+    // routes/servicesHierarchical.js PUT /:id before the fix
+    ['Service.findByIdAndUpdate(service._id, { $set: dotUpdates });', 1],
+    ['User.updateOne({ _id: id }, { $pull: { teamAssignments: { teamId } } });', 1],
+    ['Team.updateMany(filter, { $set: { isActive: false } }, { new: true });', 1],
+    ["User.findOneAndUpdate({ _id: id }, { $set: { 'churchAssignments.$.role': role } });", 1],
+    // Set to anything but true, or passed in a variable the rule cannot read.
+    ['Service.updateOne(filter, update, { runValidators: false });', 1],
+    ['Service.updateOne(filter, update, options);', 1],
+  ]
+);
+
+run(
+  'web-url-paths',
+  [
+    // models/Service.js after the fix
+    "const { webUrl } = require('../utils/webUrl'); const s = { contactInfo: { phone: String, email: String, website: webUrl() } };",
+    "const s = { featuredImage: { url: webUrl({ required: true }), alt: String } };",
+    // Not a link, or not a string.
+    'const s = { imageKey: String, linkCount: Number, banner: { url: webUrl(), key: String } };',
+    'const s = { image: { url: webUrl(), alt: String }, thumbnail: { url: webUrl(), key: String } };',
+  ],
+  [
+    // models/Service.js, Church.js and VolunteerRole.js before the fix
+    ['const s = { contactInfo: { phone: String, email: String, website: String } };', 1],
+    ['const s = { applicationProcess: { contactEmail: String, applicationLink: String } };', 1],
+    ['const s = { primaryImage: { url: { type: String, default: null }, key: String } };', 1],
+    ['const s = { gallery: [{ url: { type: String, required: true }, thumbnailUrl: { type: String } }] };', 2],
+    ["const s = { seo: { ogImage: String }, testimonials: [{ quote: String, image: String }], 'href': String };", 3],
+  ]
+);
+
+run(
+  'html-mail-escaped',
+  [
+    // services/emailService.js after the fix
+    "const { html } = require('../utils/html'); const mail = { to, subject: 'Welcome', html: html`<p>Hello ${user.name},</p>`, text: `Hello ${user.name},` };",
+    "const mail = { html: html`<p>${needsPasswordSetup ? raw('<p>Choose a password.</p>') : ''}</p>` };",
+    // Fixed markup needs no tag.
+    "const mail = { html: '<p>Thank you.</p>' }; const other = { html: `<p>Thank you.</p>` };",
+    // utils/html.js hands the tag out.
+    'module.exports = { html, raw };',
+  ],
+  [
+    // services/emailService.js before the fix
+    ['const mail = { to: user.email, html: `<p>Hello ${user.name},</p>` };', 1],
+    ["const mail = { html: '<p>Hello ' + user.name + '</p>' };", 1],
+    ['const mail = { html: body };', 1],
+    ['const html = `<p>${user.name}</p>`; send({ to, html });', 1],
+    // Another tag escapes nothing.
+    ['const mail = { html: String.raw`<p>${user.name}</p>` };', 1],
+    // raw() of anything but fixed markup.
+    ['const mail = { html: html`<p>${raw(user.name)}</p>` };', 1],
+    ['const mail = { html: html`${raw(`<p>${note}</p>`)}` };', 1],
+  ]
+);
+
+run(
+  'client-ip-from-req-ip',
+  [
+    // middleware/auditLog.js after the fix
+    'const entry = { ipAddress: req.ip, userAgent: req.get("user-agent") };',
+    "const agent = req.headers['user-agent'];",
+  ],
+  [
+    // middleware/auditLog.js getClientIp and routes/superAdmin.js before the fix
+    ["const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.headers['x-real-ip'] || req.ip;", 2],
+    ["const ip = req.get('X-Forwarded-For') || req.header('X-Real-IP');", 2],
+  ]
+);

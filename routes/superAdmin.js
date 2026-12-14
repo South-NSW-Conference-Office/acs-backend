@@ -62,7 +62,7 @@ const logSuperAdminAction = async (
       targetResource: 'super_admin',
       targetId: targetUser._id,
       statusCode: 200,
-      ipAddress: req.headers['x-forwarded-for']?.split(',')[0] || req.ip,
+      ipAddress: req.ip,
       userAgent: req.get('user-agent'),
       metadata: {
         targetUserEmail: targetUser.email,

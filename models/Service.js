@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 
 const serviceSchema = new mongoose.Schema(
   {
@@ -78,7 +79,7 @@ const serviceSchema = new mongoose.Schema(
     contactInfo: {
       phone: String,
       email: String,
-      website: String,
+      website: webUrl(),
     },
     eligibility: {
       requirements: [String],
@@ -96,10 +97,7 @@ const serviceSchema = new mongoose.Schema(
       },
     },
     primaryImage: {
-      url: {
-        type: String,
-        default: null,
-      },
+      url: webUrl({ default: null }),
       key: {
         type: String,
         default: null,
@@ -137,17 +135,12 @@ const serviceSchema = new mongoose.Schema(
     },
     gallery: [
       {
-        url: {
-          type: String,
-          required: true,
-        },
+        url: webUrl({ required: true }),
         key: {
           type: String,
           required: true,
         },
-        thumbnailUrl: {
-          type: String,
-        },
+        thumbnailUrl: webUrl(),
         thumbnailKey: {
           type: String,
         },
