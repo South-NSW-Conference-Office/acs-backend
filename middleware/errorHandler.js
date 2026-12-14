@@ -51,12 +51,6 @@ const catchAsync = (fn) => {
   };
 };
 
-// 404 handler for undefined routes
-const notFoundHandler = (req, res, next) => {
-  const err = new NotFoundError(`Route ${req.originalUrl} not found`);
-  next(err);
-};
-
 // Graceful shutdown handler
 const gracefulShutdown = (server) => {
   return () => {
@@ -88,6 +82,5 @@ module.exports = {
   NotFoundError,
   ConflictError,
   catchAsync,
-  notFoundHandler,
   gracefulShutdown,
 };

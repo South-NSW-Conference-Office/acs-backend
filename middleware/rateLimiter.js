@@ -61,12 +61,11 @@ const passwordResetRequestLimiter = limiter({
     'Too many password reset requests. Check your inbox, or try again in an hour.',
 });
 
-// The link a request carries: the body's token, or the path's last segment for
-// GET /api/auth/check-verification-token/:token. Hashed, so no key holds a token.
+// The link a request carries, in its body. Hashed, so no key holds a token.
 const presentedLink = (req) =>
   crypto
     .createHash('sha256')
-    .update(String(req.body?.token ?? req.path.split('/').pop() ?? ''))
+    .update(String(req.body?.token ?? ''))
     .digest('hex')
     .slice(0, 32);
 

@@ -195,10 +195,19 @@ router.post(
   }
 );
 
-// GET /api/auth/check-verification-token - Check token validity and password requirement
-router.get('/check-verification-token/:token', async (req, res) => {
+// POST /api/auth/check-verification-token - Check token validity and password requirement.
+// The token comes in the body. It was a GET with the token in the path, and the
+// request log wrote the path, so whoever read the log set the invitee's password.
+router.post('/check-verification-token', [body('token').isString().notEmpty()], async (req, res) => {
   try {
-    const { token } = req.params;
+    if (!validationResult(req).isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid verification token',
+        expired: false,
+      });
+    }
+    const { token } = req.body;
 
     // Find user with matching verification token
     const user = await User.findOne({
