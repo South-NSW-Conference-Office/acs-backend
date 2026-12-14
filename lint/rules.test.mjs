@@ -553,3 +553,17 @@ run(
     ['const mail = { html: html`${raw(`<p>${note}</p>`)}` };', 1],
   ]
 );
+
+run(
+  'client-ip-from-req-ip',
+  [
+    // middleware/auditLog.js after the fix
+    'const entry = { ipAddress: req.ip, userAgent: req.get("user-agent") };',
+    "const agent = req.headers['user-agent'];",
+  ],
+  [
+    // middleware/auditLog.js getClientIp and routes/superAdmin.js before the fix
+    ["const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.headers['x-real-ip'] || req.ip;", 2],
+    ["const ip = req.get('X-Forwarded-For') || req.header('X-Real-IP');", 2],
+  ]
+);

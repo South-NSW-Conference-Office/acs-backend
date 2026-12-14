@@ -1198,6 +1198,40 @@ const htmlMailEscaped = {
   },
 };
 
+// middleware/auditLog.js and routes/superAdmin.js wrote the first X-Forwarded-For
+// value into AuditLog.ipAddress, so whoever made the request chose the address the
+// audit trail shows. req.ip reads the header only as far as app.js trusts the proxy.
+const CLIENT_IP_HEADER = /^x-(forwarded-for|real-ip)$/i;
+
+const clientIpFromReqIp = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-data)', "Take the caller's address from req.ip, never a forwarding header."),
+    messages: {
+      header:
+        "Anyone can send '{{name}}', so it names whatever address the caller likes. Use req.ip: Express reads the header only as far as app.js's 'trust proxy' allows.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const report = (node, name) => context.report({ node, messageId: 'header', data: { name } });
+    return {
+      // req.headers['x-forwarded-for']
+      MemberExpression(node) {
+        const name = node.computed ? stringValue(node.property) : null;
+        if (name && CLIENT_IP_HEADER.test(name) && node.object.type === 'MemberExpression' && memberName(node.object) === 'headers') {
+          report(node, name);
+        }
+      },
+      // req.get('X-Forwarded-For'), req.header('x-real-ip')
+      CallExpression(node) {
+        const name = stringValue(node.arguments[0]);
+        if (name && CLIENT_IP_HEADER.test(name) && ['get', 'header'].includes(calleeName(node))) report(node, name);
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -1225,6 +1259,7 @@ export const plugin = {
     'update-runs-validators': updateRunsValidators,
     'web-url-paths': webUrlPaths,
     'html-mail-escaped': htmlMailEscaped,
+    'client-ip-from-req-ip': clientIpFromReqIp,
   },
 };
 
