@@ -2,11 +2,7 @@ const User = require('../models/User');
 const Team = require('../models/Team');
 const authorizationService = require('./authorizationService');
 const hierarchicalAuthService = require('./hierarchicalAuthService');
-const {
-  AppError,
-  NotFoundError,
-  ConflictError,
-} = require('../middleware/errorHandler');
+const { AppError, NotFoundError } = require('../middleware/errorHandler');
 const { TEAM_ROLES, TEAM_ROLE_RANK, activeMembersOf } = require('../utils/teamRoles');
 
 const sameId = (a, b) => String(a?._id ?? a) === String(b?._id ?? b);
@@ -460,81 +456,45 @@ class UniversalAssignmentService {
   }
 
   /**
-   * Create team invitation for user
+   * Puts a pending row for this team on the account with this email, when the
+   * inviter may add that person to the team (see assignUserToTeam). Nothing
+   * else: no account is created for an unknown address (it had no role and no
+   * mail, and only a super admin could clear it), and someone out of reach or
+   * already in the team is left as they are. The caller answers the same in
+   * every case.
    */
-  static async createTeamInvitation(
-    teamId,
-    email,
-    role = 'member',
-    invitedBy
-  ) {
+  static async createTeamInvitation(teamId, email, role = 'member', invitedBy) {
     try {
       const team = await Team.findById(teamId).populate('churchId');
       if (!team) {
         throw new NotFoundError('Team');
       }
 
-      // Check if user already exists
-      let user = await User.findOne({ email });
-
-      if (user) {
-        // An invitation is a row on the user's account too: only for someone
-        // the inviter may add (see assignUserToTeam).
-        const target = await authorizationService.findUserForAuthority(user._id);
-        if (!authorizationService.canAddToTeam(invitedBy, target, team)) {
-          throw new AppError('You cannot add this user to the team', 403);
-        }
-
-        // User exists - add team assignment with pending status
-        const existingAssignment = user.teamAssignments.find(
-          (assignment) => assignment.teamId.toString() === teamId.toString()
-        );
-
-        if (existingAssignment) {
-          throw new ConflictError('User is already assigned to this team');
-        }
-
-        user.teamAssignments.push({
-          teamId: teamId,
-          role: role,
-          status: 'pending',
-          joinedAt: new Date(),
-          invitedBy: invitedBy._id,
-          permissions: [],
-        });
-
-        await user.save();
-      } else {
-        // User doesn't exist - create with team invitation
-        user = new User({
-          email: email,
-          name: email.split('@')[0], // Temporary name
-          verified: false,
-          teamAssignments: [
-            {
-              teamId: teamId,
-              role: role,
-              status: 'pending',
-              joinedAt: new Date(),
-              invitedBy: invitedBy._id,
-              permissions: [],
-            },
-          ],
-        });
-
-        await user.save();
+      const user = await User.findOne({ email });
+      if (!user) return;
+      const alreadyIn = user.teamAssignments.some(
+        (assignment) => assignment.teamId.toString() === teamId.toString()
+      );
+      const target = await authorizationService.findUserForAuthority(user._id);
+      if (
+        alreadyIn ||
+        !authorizationService.canAddToTeam(invitedBy, target, team)
+      ) {
+        return;
       }
+
+      user.teamAssignments.push({
+        teamId: teamId,
+        role: role,
+        status: 'pending',
+        joinedAt: new Date(),
+        invitedBy: invitedBy._id,
+        permissions: [],
+      });
+      await user.save();
 
       // TODO: Send team invitation email
       // await emailService.sendTeamInvitationEmail(user, team, personalMessage);
-
-      return {
-        success: true,
-        userId: user._id,
-        teamId: teamId,
-        teamName: team.name,
-        invitationStatus: 'sent',
-      };
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw new AppError('Failed to create team invitation', 500);
