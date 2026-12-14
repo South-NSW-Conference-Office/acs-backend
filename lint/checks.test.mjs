@@ -79,6 +79,11 @@ describe('ci-runner-safe', () => {
     assert.equal(guards(GUARDS.replace('pull_request:', 'pull_request_target:')).length, 1);
     assert.equal(guards(GUARDS.replace("${{ !vars.CI_RUNNER && 'npm' || '' }}", 'npm')).length, 1);
   });
+  it('fails on a secret in any syntax, and on a variable named like a credential', () => {
+    const leaks = ["${{ secrets['RELEASE_TOKEN'] }}", '${{ toJSON(secrets) }}', '${{ vars.VPS_SSH_KEY }}', "${{ vars['DEPLOY_TOKEN'] }}", '${{ toJSON(vars) }}'];
+    for (const leak of leaks) assert.equal(guards(GUARDS + `        env:\n          T: ${leak}\n`).length, 1, leak);
+    assert.equal(guards(GUARDS.replace('    steps:', '    secrets: inherit\n    steps:')).length, 1, 'secrets: inherit');
+  });
   it('fails when another workflow runs on the CI runner', () => {
     const problems = run('ci-runner-safe', folderWith({ '.github/workflows/red-alert.yml': GUARDS }));
     assert.equal(problems.length, 1);
