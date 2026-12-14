@@ -42,8 +42,17 @@ function checkDeployNeverCancels(repo) {
 // Jobs in these files run on the morpheus runner when the CI_RUNNER variable is set, and they run PR code.
 const CI_RUNNER_WORKFLOWS = ['guards.yml', 'test.yml'];
 const CI_RUNNER = /vars\.CI_RUNNER|morpheus-ci/;
+// A workflow reads secrets and variables only inside ${{ }}, in any syntax: secrets.X, secrets['X'], toJSON(secrets).
+const inExpression = (pattern) => new RegExp(String.raw`\$\{\{(?:(?!\}\})[\s\S])*?` + pattern.source + String.raw`[\s\S]*?\}\}`, 'i');
+const CREDENTIAL_NAME = /KEY|TOKEN|SECRET|PASS|CREDENTIAL/;
 const CI_RUNNER_FORBIDDEN = [
-  [/secrets\.(?!GITHUB_TOKEN\b)\w+/, 'uses a secret', 'pass a harmless placeholder instead'],
+  [inExpression(/\bsecrets\b(?!\.GITHUB_TOKEN\b)/), 'uses a secret', 'pass a harmless placeholder instead'],
+  [/^\s*secrets:/m, 'hands secrets to another workflow', 'pass none'],
+  [
+    inExpression(new RegExp(String.raw`\bvars\b(?!\.(?![\w-]*(?:${CREDENTIAL_NAME.source}))[\w-]+\b)`)),
+    'reads a variable that may hold a credential',
+    'read only vars.<NAME> with no KEY, TOKEN, SECRET, PASS or CREDENTIAL in the name, and keep credentials in deploy-only secrets',
+  ],
   [/^\s*environment:/m, 'uses a deploy environment', 'deploy from a push-only workflow'],
   [/pull_request_target/, 'runs on pull_request_target, which hands PR code a write token', 'use pull_request'],
   [/:\s*write\b/, 'asks for write permission', 'keep permissions read-only'],
