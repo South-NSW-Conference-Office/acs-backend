@@ -68,15 +68,29 @@ router.get(
   }
 );
 
-// Public: list active teams (no auth required)
+// Public reads need no sign-in. A team is public only while it is active and its
+// admin has it set to show on the website (rows stored before settings existed
+// count as public, as the schema's defaults do). Private, church-only, hidden and
+// deleted teams are not found.
+const PUBLIC_TEAM = {
+  isActive: true,
+  'settings.visibility': { $in: ['public', null] },
+  'settings.isPubliclyVisible': { $ne: false },
+};
+// What the public team pages show, and nothing else: no hierarchy, settings,
+// creator, service ids, storage keys or custom metadata.
+const PUBLIC_TEAM_FIELDS = [
+  'name description category churchId leaderId location memberCount tags isActive createdAt',
+  'banner.url banner.alt profilePhoto.url profilePhoto.alt',
+  'metadata.focus metadata.targetAudience metadata.meetingSchedule metadata.serviceArea',
+].join(' ');
+
 router.get('/public', async (req, res) => {
   try {
-    const teams = await Team.find({ isActive: true })
+    const teams = await Team.find(PUBLIC_TEAM)
       .populate('churchId', 'name')
       .populate('leaderId', 'name')
-      .select(
-        'name description category churchId leaderId location memberCount banner profilePhoto tags createdAt'
-      )
+      .select(PUBLIC_TEAM_FIELDS)
       .sort('-createdAt')
       .limit(50);
 
@@ -86,13 +100,13 @@ router.get('/public', async (req, res) => {
   }
 });
 
-// Public: get single team by ID (no auth required)
 router.get('/public/:id', validateObjectId('id'), async (req, res) => {
   try {
-    const team = await Team.findById(req.params.id)
+    const team = await Team.findOne({ _id: req.params.id, ...PUBLIC_TEAM })
       .populate('churchId', 'name location.address')
       // Public: the leader's name only, never their personal email.
-      .populate('leaderId', 'name');
+      .populate('leaderId', 'name')
+      .select(PUBLIC_TEAM_FIELDS);
 
     if (!team) {
       return res
