@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 
 const serviceEventSchema = new mongoose.Schema(
   {
@@ -74,7 +75,7 @@ const serviceEventSchema = new mongoose.Schema(
         type: Boolean,
         default: false,
       },
-      link: String,
+      link: webUrl(),
       deadline: Date,
       contactEmail: String,
       contactPhone: String,
@@ -101,7 +102,7 @@ const serviceEventSchema = new mongoose.Schema(
       default: 'public',
     },
     image: {
-      url: String,
+      url: webUrl(),
       alt: String,
     },
     tags: [

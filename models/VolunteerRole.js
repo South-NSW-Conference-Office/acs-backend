@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 
 const volunteerRoleSchema = new mongoose.Schema(
   {
@@ -111,7 +112,7 @@ const volunteerRoleSchema = new mongoose.Schema(
       },
       contactEmail: String,
       contactPhone: String,
-      applicationLink: String,
+      applicationLink: webUrl(),
       additionalInfo: String,
     },
     startDate: Date,

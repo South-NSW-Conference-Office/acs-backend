@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 
 const testimonySchema = new mongoose.Schema(
   {
@@ -20,10 +21,7 @@ const testimonySchema = new mongoose.Schema(
       maxlength: 2000,
     },
     image: {
-      url: {
-        type: String,
-        required: true,
-      },
+      url: webUrl({ required: true }),
       alt: String,
       key: String,
     },

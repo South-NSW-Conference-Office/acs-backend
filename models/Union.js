@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 
 const unionSchema = new mongoose.Schema(
   {
@@ -49,7 +50,7 @@ const unionSchema = new mongoose.Schema(
         },
       },
       phone: String,
-      website: String,
+      website: webUrl(),
     },
 
     // Administrative settings
@@ -104,7 +105,7 @@ const unionSchema = new mongoose.Schema(
 
     // Banner image for the union
     primaryImage: {
-      url: String,
+      url: webUrl(),
       key: String,
       alt: String,
       mediaFileId: {

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 
 const mediaFileSchema = new mongoose.Schema(
   {
@@ -22,10 +23,7 @@ const mediaFileSchema = new mongoose.Schema(
       unique: true,
     },
 
-    url: {
-      type: String,
-      required: true,
-    },
+    url: webUrl({ required: true }),
 
     // File metadata
     mimeType: {
@@ -104,7 +102,7 @@ const mediaFileSchema = new mongoose.Schema(
     // Thumbnail information
     thumbnail: {
       key: String,
-      url: String,
+      url: webUrl(),
       size: Number,
     },
 

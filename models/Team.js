@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 const { activeMembersOf } = require('../utils/teamRoles');
 
 const teamSchema = new mongoose.Schema(
@@ -67,13 +68,13 @@ const teamSchema = new mongoose.Schema(
 
     // IMAGE FIELDS
     banner: {
-      url: String,
+      url: webUrl(),
       key: String, // Wasabi storage key for deletion
       alt: String, // Accessibility text
     },
 
     profilePhoto: {
-      url: String,
+      url: webUrl(),
       key: String, // Wasabi storage key for deletion
       alt: String, // Accessibility text
     },

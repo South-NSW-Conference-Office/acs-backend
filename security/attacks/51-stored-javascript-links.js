@@ -57,7 +57,7 @@ run('51 a stored javascript: link is served to the public site', async (ctx, r) 
   const VolunteerRole = require('../../models/VolunteerRole');
   const oppLink = (await VolunteerRole.findOne({ title: 'Driver' }).lean())?.applicationProcess?.applicationLink;
   r.step('church admin A1x: POST /api/admin/volunteer-opportunities with applicationProcess.applicationLink=javascript:...',
-    `HTTP ${opp.status}; stored ${JSON.stringify(oppLink)}`, 'HTTP 400; nothing stored', Boolean(oppLink));
+    `HTTP ${opp.status}; stored ${JSON.stringify(oppLink)}`, 'HTTP 400; nothing stored', opp.status !== 400 || Boolean(oppLink));
 
   // Real links keep working.
   const ok = await leader.put(`/api/admin/services/${svc._id}`).send({ contactInfo: { website: ' https://pantry.example.org/hours ' } });
