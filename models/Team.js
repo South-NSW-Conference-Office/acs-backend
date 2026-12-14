@@ -482,7 +482,8 @@ teamSchema.post('save', async function (doc) {
         // Update without triggering middleware to avoid infinite loop
         await this.constructor.updateOne(
           { _id: doc._id },
-          { hierarchyPath: newPath }
+          { hierarchyPath: newPath },
+          { runValidators: true }
         );
       }
     }
@@ -516,7 +517,8 @@ teamSchema.pre('remove', async function (next) {
   const User = mongoose.model('User');
   await User.updateMany(
     { teamAssignments: { $elemMatch: { teamId: this._id } } },
-    { $pull: { teamAssignments: { teamId: this._id } } }
+    { $pull: { teamAssignments: { teamId: this._id } } },
+    { runValidators: true }
   );
   next();
 });

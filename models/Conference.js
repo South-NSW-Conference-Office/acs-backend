@@ -237,7 +237,7 @@ conferenceSchema.post('save', async function (doc, next) {
           {
             hierarchyPath: correctPath,
           },
-          { new: false }
+          { new: false, runValidators: true }
         );
         doc.hierarchyPath = correctPath;
       }

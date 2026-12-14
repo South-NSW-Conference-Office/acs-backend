@@ -399,7 +399,11 @@ class UniversalAssignmentService {
     try {
       const memberCount = await User.countDocuments(activeMembersOf(teamId));
 
-      await Team.findByIdAndUpdate(teamId, { memberCount });
+      await Team.findByIdAndUpdate(
+        teamId,
+        { memberCount },
+        { runValidators: true }
+      );
 
       return memberCount;
     } catch (error) {

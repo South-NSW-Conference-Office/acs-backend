@@ -557,7 +557,8 @@ router.delete(
       const User = mongoose.model('User');
       await User.updateMany(
         { teamAssignments: { $elemMatch: { teamId } } },
-        { $pull: { teamAssignments: { teamId: teamId } } }
+        { $pull: { teamAssignments: { teamId: teamId } } },
+        { runValidators: true }
       );
 
       await Team.findByIdAndDelete(teamId);

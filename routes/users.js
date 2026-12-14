@@ -603,13 +603,16 @@ router.post(
               [`${updateField}.$.assignedAt`]: new Date(),
               [`${updateField}.$.assignedBy`]: req.user._id,
             },
-          }
+          },
+          { runValidators: true }
         );
       } else {
         // Add new assignment
-        await User.findByIdAndUpdate(userId, {
-          $push: { [updateField]: assignment },
-        });
+        await User.findByIdAndUpdate(
+          userId,
+          { $push: { [updateField]: assignment } },
+          { runValidators: true }
+        );
       }
 
       // Fetch updated user with populated assignments
@@ -707,7 +710,8 @@ router.delete(
         {
           $pull: { [list]: { [entity]: organizationId } },
           $set: { unassignedBy: req.user._id },
-        }
+        },
+        { runValidators: true }
       );
 
       res.json({ success: true, message: 'Role removed' });
