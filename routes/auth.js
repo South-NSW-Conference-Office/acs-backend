@@ -9,6 +9,7 @@ const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const tokenService = require('../services/tokenService');
 const logger = require('../services/loggerService');
 const { validatePassword } = require('../config/security');
+const { emailLookup } = require('../utils/email');
 const bcrypt = require('bcryptjs');
 
 const router = express.Router();
@@ -357,10 +358,7 @@ router.post(
 router.post(
   '/signin',
   [
-    body('email')
-      .isEmail()
-      .normalizeEmail()
-      .withMessage('Valid email is required'),
+    body('email').isEmail().withMessage('Valid email is required'),
     body('password')
       .isLength({ min: 6 })
       .withMessage('Password must be at least 6 characters'),
@@ -380,7 +378,10 @@ router.post(
       const { email, password } = req.body;
 
       // Find user and populate team data
-      const user = await User.findOne({ email, isActive: true }).populate({
+      const user = await User.findOne({
+        email: emailLookup(email),
+        isActive: true,
+      }).populate({
         path: 'teamAssignments.teamId',
         populate: { path: 'churchId', select: 'name' },
       });
@@ -603,10 +604,7 @@ router.post(
       .trim()
       .isLength({ min: 2 })
       .withMessage('Name must be at least 2 characters'),
-    body('email')
-      .isEmail()
-      .normalizeEmail()
-      .withMessage('Valid email is required'),
+    body('email').isEmail().withMessage('Valid email is required'),
     body('password')
       .isLength({ min: 6 })
       .withMessage('Password must be at least 6 characters'),
@@ -635,7 +633,7 @@ router.post(
       }
 
       // Check if user already exists
-      const existingUser = await User.findOne({ email });
+      const existingUser = await User.findOne({ email: emailLookup(email) });
       if (existingUser) {
         return res.status(400).json({
           success: false,
@@ -681,10 +679,7 @@ router.post(
 router.post(
   '/forgot-password',
   [
-    body('email')
-      .isEmail()
-      .normalizeEmail()
-      .withMessage('Valid email is required'),
+    body('email').isEmail().withMessage('Valid email is required'),
   ],
   async (req, res) => {
     try {
@@ -700,7 +695,7 @@ router.post(
       const { email } = req.body;
 
       // Find user by email
-      const user = await User.findOne({ email, isActive: true });
+      const user = await User.findOne({ email: emailLookup(email), isActive: true });
 
       if (!user) {
         // Don't reveal if user exists or not for security
@@ -730,7 +725,7 @@ router.post(
       // to reach the logs, or a broken mail transport looks identical to a
       // working one from every angle available to us.
       try {
-        await emailService.sendPasswordResetEmail(email, resetToken);
+        await emailService.sendPasswordResetEmail(user.email, resetToken);
       } catch (emailError) {
         logger.error('Failed to send password reset email', {
           email,

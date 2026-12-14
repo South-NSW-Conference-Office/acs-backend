@@ -519,3 +519,23 @@ run(
     ['console.log(req.url);', 1],
   ]
 );
+
+run(
+  'email-one-form',
+  [
+    // routes/auth.js and services/userService.js after the fix
+    "body('email').isEmail().withMessage('Valid email is required');",
+    'const user = User.findOne({ email: emailLookup(email), isActive: true });',
+    'const taken = User.findOne({ email: emailLookup(updates.email), _id: { $ne: userId } });',
+    // Not a User query.
+    'const contact = Church.findOne({ email });',
+  ],
+  [
+    // routes/auth.js before the fix
+    ["body('email').isEmail().normalizeEmail().withMessage('Valid email is required');", 1],
+    ['const user = User.findOne({ email, isActive: true }).populate(path);', 1],
+    // routes/users.js and services/userService.js before the fix
+    ['const existingUser = User.findOne({ email: updates.email, _id: { $ne: userId } });', 1],
+    ['const twin = User.exists({ email: req.body.email.toLowerCase() });', 1],
+  ]
+);

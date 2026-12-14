@@ -61,6 +61,11 @@ export default [
   },
   // The one list of team roles.
   { files: ['utils/teamRoles.js'], rules: { 'acs/team-roles-one-list': 'off' } },
+  // The one place that decides what an email address is. Tests and attacks read fixtures by email.
+  {
+    files: ['utils/email.js', '__tests__/**', 'security/attacks/**'],
+    rules: { 'acs/email-one-form': 'off' },
+  },
   // The attack scripts print what they see and check role names in API replies.
   {
     files: ['security/attacks/**'],

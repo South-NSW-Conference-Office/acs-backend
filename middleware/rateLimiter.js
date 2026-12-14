@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const { ipKeyGenerator } = require('express-rate-limit');
+const { emailBucket } = require('../utils/email');
 
 // Limits on the endpoints anyone can call without signing in: sign-in, password
 // reset and the invitation links. app.js mounts them ahead of the routes with
@@ -36,10 +37,8 @@ const limiter = ({ message, ...options }) =>
   });
 
 const clientIp = (req) => ipKeyGenerator(req.ip || '');
-const bodyEmail = (req) =>
-  String(req.body?.email ?? '')
-    .trim()
-    .toLowerCase();
+// One key per mailbox: victim+1@ and victim+2@ are the same person to the routes.
+const bodyEmail = (req) => emailBucket(req.body?.email);
 
 // Failed sign-ins for one email from one address. Successful ones do not count.
 const signinLimiter = limiter({

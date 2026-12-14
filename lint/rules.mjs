@@ -1164,6 +1164,51 @@ const logRouteNotUrl = {
   },
 };
 
+// Sign-in, register and forgot-password ran express-validator's normalizeEmail(),
+// which strips Gmail dots and +tags, while POST /api/users stored the address as
+// typed: an admin created as first.last@gmail.com could never sign in. And the
+// limiters keyed on the address as typed, so victim+1@, victim+2@ ... each mailed
+// the same person past the reset limit. utils/email.js holds the one form.
+const USER_QUERIES = new Set([
+  'find', 'findOne', 'exists', 'countDocuments', 'findOneAndUpdate', 'findOneAndDelete',
+  'updateOne', 'updateMany', 'deleteOne', 'deleteMany', 'where',
+]);
+
+const emailOneForm = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-auth)', 'An email is stored and looked up in one form, utils/email.js.'),
+    messages: {
+      normalize:
+        'normalizeEmail() strips Gmail dots and +tags, so the account stored as typed is not found. Look the user up with emailLookup(email); key a rate limit with emailBucket(email) (utils/email.js).',
+      lookup:
+        'Find a user by email with { email: emailLookup(email) } (utils/email.js). It also finds rows stored in the old stripped form, so no second account is made for one mailbox.',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (calleeName(node) === 'normalizeEmail') {
+          context.report({ node, messageId: 'normalize' });
+          return;
+        }
+        const callee = node.callee;
+        if (callee.type !== 'MemberExpression' || !USER_QUERIES.has(calleeName(node))) return;
+        if (callee.object.type !== 'Identifier' || callee.object.name !== 'User') return;
+        const filter = node.arguments[0];
+        if (filter?.type !== 'ObjectExpression') return;
+        for (const property of filter.properties) {
+          if (property.type !== 'Property' || keyName(property.key) !== 'email') continue;
+          const value = property.value;
+          if (value.type === 'CallExpression' && calleeName(value) === 'emailLookup') continue;
+          context.report({ node: property, messageId: 'lookup' });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -1190,6 +1235,7 @@ export const plugin = {
     'member-exists': memberExists,
     'secret-not-in-url': secretNotInUrl,
     'log-route-not-url': logRouteNotUrl,
+    'email-one-form': emailOneForm,
   },
 };
 
