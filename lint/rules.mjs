@@ -1124,6 +1124,41 @@ const updateRunsValidators = {
   },
 };
 
+// A service's contactInfo.website was a bare String, so a team leader stored
+// "javascript:fetch(...)" and the public site served it as a link. Every schema
+// path that holds a link or an image address is declared with webUrl()
+// (utils/webUrl.js), which takes http(s) only.
+const URL_PATH = /(url|website|link|href|image|thumbnail)$/i;
+
+const isStringPath = (value) =>
+  (value.type === 'Identifier' && value.name === 'String') ||
+  (value.type === 'ObjectExpression' &&
+    value.properties.some(
+      (p) => p.type === 'Property' && (p.key.name ?? p.key.value) === 'type' && p.value.type === 'Identifier' && p.value.name === 'String'
+    ));
+
+const webUrlPaths = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-data)', 'A schema path holding a link is declared with webUrl().'),
+    messages: {
+      plain:
+        "'{{name}}' holds a link a page puts in an href or src, and a bare String takes javascript: too. Declare it with webUrl() from utils/webUrl.js, which takes http(s) only.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      Property(node) {
+        const name = node.computed ? null : (node.key.name ?? node.key.value);
+        if (typeof name === 'string' && URL_PATH.test(name) && isStringPath(node.value)) {
+          context.report({ node, messageId: 'plain', data: { name } });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -1149,6 +1184,7 @@ export const plugin = {
     'team-roles-one-list': teamRolesOneList,
     'member-exists': memberExists,
     'update-runs-validators': updateRunsValidators,
+    'web-url-paths': webUrlPaths,
   },
 };
 

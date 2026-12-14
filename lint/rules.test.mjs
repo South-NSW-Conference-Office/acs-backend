@@ -508,3 +508,23 @@ run(
     ['Service.updateOne(filter, update, options);', 1],
   ]
 );
+
+run(
+  'web-url-paths',
+  [
+    // models/Service.js after the fix
+    "const { webUrl } = require('../utils/webUrl'); const s = { contactInfo: { phone: String, email: String, website: webUrl() } };",
+    "const s = { featuredImage: { url: webUrl({ required: true }), alt: String } };",
+    // Not a link, or not a string.
+    'const s = { imageKey: String, linkCount: Number, banner: { url: webUrl(), key: String } };',
+    'const s = { image: { url: webUrl(), alt: String }, thumbnail: { url: webUrl(), key: String } };',
+  ],
+  [
+    // models/Service.js, Church.js and VolunteerRole.js before the fix
+    ['const s = { contactInfo: { phone: String, email: String, website: String } };', 1],
+    ['const s = { applicationProcess: { contactEmail: String, applicationLink: String } };', 1],
+    ['const s = { primaryImage: { url: { type: String, default: null }, key: String } };', 1],
+    ['const s = { gallery: [{ url: { type: String, required: true }, thumbnailUrl: { type: String } }] };', 2],
+    ["const s = { seo: { ogImage: String }, testimonials: [{ quote: String, image: String }], 'href': String };", 3],
+  ]
+);
