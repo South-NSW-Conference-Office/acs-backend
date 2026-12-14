@@ -657,79 +657,49 @@ router.post(
   }
 );
 
+// A reset link for the account with this email, if there is one. Runs after
+// forgot-password has answered.
+async function sendResetLink(email) {
+  const user = await User.findOne({ email: emailLookup(email), isActive: true });
+  if (!user) return;
+
+  const resetToken = crypto.randomBytes(32).toString('hex');
+  user.resetPasswordToken = crypto.createHash('sha256').update(resetToken).digest('hex');
+  user.resetPasswordExpires = Date.now() + 60 * 60 * 1000; // 1 hour
+  await user.save();
+  await emailService.sendPasswordResetEmail(user.email, resetToken);
+}
+
 // POST /api/auth/forgot-password - Request password reset
+//
+// Answers before it looks for the account, the same for every email. It used to
+// wait for the token save and the mail only when the account existed, so a real
+// account answered about 300 ms later and the timing told a stranger who has one.
 router.post(
   '/forgot-password',
-  [
-    body('email').isEmail().withMessage('Valid email is required'),
-  ],
-  async (req, res) => {
-    try {
-      const errors = validationResult(req);
-      if (!errors.isEmpty()) {
-        return res.status(400).json({
-          success: false,
-          message: 'Validation failed',
-          errors: errors.array(),
-        });
-      }
-
-      const { email } = req.body;
-
-      // Find user by email
-      const user = await User.findOne({ email: emailLookup(email), isActive: true });
-
-      if (!user) {
-        // Don't reveal if user exists or not for security
-        return res.status(200).json({
-          success: true,
-          message:
-            'If an account with that email exists, a password reset link has been sent.',
-        });
-      }
-
-      // Generate reset token
-      const resetToken = crypto.randomBytes(32).toString('hex');
-      const resetTokenHash = crypto
-        .createHash('sha256')
-        .update(resetToken)
-        .digest('hex');
-
-      // Set reset token and expiration (1 hour)
-      user.resetPasswordToken = resetTokenHash;
-      user.resetPasswordExpires = Date.now() + 60 * 60 * 1000; // 1 hour
-      await user.save();
-
-      // Send password reset email.
-      //
-      // The response stays deliberately vague either way — telling a caller that
-      // sending failed would reveal that the account exists. But the failure has
-      // to reach the logs, or a broken mail transport looks identical to a
-      // working one from every angle available to us.
-      try {
-        await emailService.sendPasswordResetEmail(user.email, resetToken);
-      } catch (emailError) {
-        logger.error('Failed to send password reset email', {
-          email,
-          error: emailError.message,
-        });
-      }
-
-      res.status(200).json({
-        success: true,
-        message:
-          'If an account with that email exists, a password reset link has been sent.',
-      });
-    } catch (error) {
-      // Forgot password error
-      res.status(500).json({
+  [body('email').isEmail().withMessage('Valid email is required')],
+  (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
         success: false,
-        message: 'Internal server error',
-        ...(process.env.NODE_ENV === 'development'
-          ? { err: error.message }
-          : {}),
+        message: 'Validation failed',
+        errors: errors.array(),
       });
     }
+
+    res.status(200).json({
+      success: true,
+      message:
+        'If an account with that email exists, a password reset link has been sent.',
+    });
+
+    // The caller never hears of a failure (that would say the account exists),
+    // so it has to reach the log, or a broken mail transport looks like a
+    // working one.
+    sendResetLink(req.body.email).catch((error) => {
+      logger.error('Failed to send password reset email', { error: error.message });
+    });
   }
 );
 
