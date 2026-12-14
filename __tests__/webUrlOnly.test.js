@@ -31,13 +31,19 @@ const REFUSED = [
   'data:text/html,<script>alert(1)</script>',
   'vbscript:msgbox(1)',
   '//evil.example/x',
-  'www.example.org',
   'https://exa mple.org',
   'https://example.org/ x',
   'https://',
 ];
 
-const ACCEPTED = ['https://example.org/path?a=1&b=2', 'HTTP://Example.ORG', ' https://example.org ', '', null];
+const ACCEPTED = [
+  'https://example.org/path?a=1&b=2',
+  'HTTP://Example.ORG',
+  ' https://example.org ',
+  'www.example.org',
+  '',
+  null,
+];
 
 describe.each(PATHS)('%s %s', (_name, Model, path) => {
   test.each(REFUSED)('refuses %j', (value) => {
@@ -50,6 +56,15 @@ describe.each(PATHS)('%s %s', (_name, Model, path) => {
 });
 
 test('a pasted space around a real link is trimmed, not refused', () => {
-  const service = new Service({ contactInfo: { website: ' https://example.org ' } });
+  const service = new Service({
+    contactInfo: { website: ' https://example.org ' },
+  });
   expect(service.contactInfo.website).toBe('https://example.org');
+});
+
+test('a website typed without a scheme gets https://, as the admin forms do for churches', () => {
+  const service = new Service({
+    contactInfo: { website: ' www.example.org/hours ' },
+  });
+  expect(service.contactInfo.website).toBe('https://www.example.org/hours');
 });
