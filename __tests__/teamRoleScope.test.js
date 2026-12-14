@@ -248,6 +248,8 @@ describe('a team invitation creates no account and tells nothing about who has o
   it('refuses text that is not an email address, and creates nothing', async () => {
     const count = User.docs.length;
     expect((await invite('leader', '<b>not an email</b>')).status).toBe(400);
+    // An operator would match whichever account sorts first.
+    expect((await invite('leader', { $gt: '' })).status).toBe(400);
     expect(User.docs.length).toBe(count);
   });
 
