@@ -1090,6 +1090,40 @@ const memberExists = {
   },
 };
 
+// PUT /api/services/:id wrote with findByIdAndUpdate and no runValidators, and
+// mongoose checks an update against the schema only when asked. A church admin
+// stored a 9,000,000-character description (limit 2000), a 5,000-character name
+// and an unknown service type, and the public services list grew from 1.8 KB to
+// 9 MB.
+const UPDATE_CALLS = new Set(['findByIdAndUpdate', 'findOneAndUpdate', 'updateOne', 'updateMany', 'replaceOne', 'findOneAndReplace']);
+
+const runsValidators = (arg) =>
+  arg?.type === 'ObjectExpression' &&
+  arg.properties.some(
+    (p) => p.type === 'Property' && !p.computed && (p.key.name ?? p.key.value) === 'runValidators' && p.value.value === true
+  );
+
+const updateRunsValidators = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-data)', 'An update call runs the schema validators.'),
+    messages: {
+      validators:
+        "{{name}} skips the schema's validators unless asked, so lengths, enums and custom checks never run. Pass { runValidators: true } in its options.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const name = calleeName(node);
+        if (node.callee.type !== 'MemberExpression' || !UPDATE_CALLS.has(name)) return;
+        if (!node.arguments.some(runsValidators)) context.report({ node, messageId: 'validators', data: { name } });
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -1114,6 +1148,7 @@ export const plugin = {
     'team-row-elem-match': teamRowElemMatch,
     'team-roles-one-list': teamRolesOneList,
     'member-exists': memberExists,
+    'update-runs-validators': updateRunsValidators,
   },
 };
 

@@ -483,3 +483,28 @@ run(
     ["const Role = require('../models/Role'); const def = Role.defaultRoles.find((d) => d.name === name);", 1],
   ]
 );
+
+run(
+  'update-runs-validators',
+  [
+    // routes/servicesHierarchical.js PUT /:id after the fix
+    'Service.findByIdAndUpdate(service._id, { $set: dotUpdates }, { runValidators: true });',
+    // routes/conferences.js, already right
+    'Conference.findByIdAndUpdate(id, { $set: updatePayload }, { new: true, runValidators: true });',
+    // A document's own updateOne takes its options second.
+    "doc.updateOne({ $set: { name } }, { runValidators: true });",
+    'Role.findOneAndUpdate({ name }, data, { upsert: true, new: true, runValidators: true });',
+    // Not an update call.
+    'Service.findById(id); updateOne(filter, update);',
+  ],
+  [
+    // routes/servicesHierarchical.js PUT /:id before the fix
+    ['Service.findByIdAndUpdate(service._id, { $set: dotUpdates });', 1],
+    ['User.updateOne({ _id: id }, { $pull: { teamAssignments: { teamId } } });', 1],
+    ['Team.updateMany(filter, { $set: { isActive: false } }, { new: true });', 1],
+    ["User.findOneAndUpdate({ _id: id }, { $set: { 'churchAssignments.$.role': role } });", 1],
+    // Set to anything but true, or passed in a variable the rule cannot read.
+    ['Service.updateOne(filter, update, { runValidators: false });', 1],
+    ['Service.updateOne(filter, update, options);', 1],
+  ]
+);
