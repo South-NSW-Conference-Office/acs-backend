@@ -495,12 +495,10 @@ Date: ${submittedDate} AEDT
   }
 
   // Send confirmation email to user after contact form submission
-  async sendContactFormConfirmation(
-    userEmail,
-    userName,
-    formType,
-    subject = null
-  ) {
+  // The address comes from an anonymous form and nobody proved it is the
+  // caller's, so this mail holds only ACS's own words: no name, no subject,
+  // nothing the caller typed. The ACS inbox gets those.
+  async sendContactFormConfirmation(userEmail, formType) {
     const isVolunteer = formType === 'volunteer';
     const submissionType = isVolunteer ? 'volunteer application' : 'message';
     const submittedDate = new Date().toLocaleDateString('en-AU', {
@@ -513,12 +511,6 @@ Date: ${submittedDate} AEDT
       ? 'Thank you for your volunteer application - Adventist Community Services'
       : 'Thank you for contacting us - Adventist Community Services';
 
-    const submissionDetails = isVolunteer
-      ? `- Application Type: Volunteer Application
-- Submitted: ${submittedDate}`
-      : `- Subject: ${subject}
-- Submitted: ${submittedDate}`;
-
     const mailOptions = {
       from: `"${process.env.EMAIL_FROM_NAME}" <${process.env.EMAIL_FROM}>`,
       to: userEmail,
@@ -526,16 +518,15 @@ Date: ${submittedDate} AEDT
       text: `
 Thank you for contacting Adventist Community Services
 
-Dear ${userName},
+Hello,
 
-We have received your ${submissionType} and wanted to let you know
-that our team will review it shortly.
+We have received your ${submissionType}, submitted ${submittedDate}, and
+our team will review it shortly.
 
 You can expect to hear from us within 2-3 business days.
 If your matter is urgent, please call our office directly.
 
-What you submitted:
-${submissionDetails}
+If you did not send this, you can ignore this email.
 
 Thank you for reaching out to us.
 

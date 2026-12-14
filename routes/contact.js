@@ -52,14 +52,10 @@ router.post(
         // Continue - don't block user experience if admin email fails
       }
 
-      // Send confirmation email to user
+      // Confirm to the address given. Nobody proved it is theirs, so the mail
+      // carries only ACS's own words, never the name or subject typed here.
       try {
-        await emailService.sendContactFormConfirmation(
-          email,
-          name,
-          'contact',
-          subject
-        );
+        await emailService.sendContactFormConfirmation(email, 'contact');
         logger.info(`Contact form confirmation sent to: ${email}`);
       } catch (emailError) {
         logger.error('Failed to send user confirmation:', emailError);
@@ -154,13 +150,9 @@ router.post(
         // Continue - don't block user experience if admin email fails
       }
 
-      // Send confirmation email to user
+      // Confirm to the address given, with ACS's own words only (see /submit).
       try {
-        await emailService.sendContactFormConfirmation(
-          email,
-          name,
-          'volunteer'
-        );
+        await emailService.sendContactFormConfirmation(email, 'volunteer');
         logger.info(`Volunteer application confirmation sent to: ${email}`);
       } catch (emailError) {
         logger.error('Failed to send volunteer confirmation:', emailError);
