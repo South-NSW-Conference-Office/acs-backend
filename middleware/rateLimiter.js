@@ -4,8 +4,8 @@ const { ipKeyGenerator } = require('express-rate-limit');
 const { emailBucket } = require('../utils/email');
 
 // Limits on the endpoints anyone can call without signing in: sign-in, password
-// reset and the invitation links. app.js mounts them ahead of the routes with
-// applyRateLimiters(app).
+// reset, the invitation links and the contact forms. app.js mounts them ahead of
+// the routes with applyRateLimiters(app).
 //
 // Until 2026-12-11 index.js applied a longer list after require('./app'), when
 // app.js had already mounted every route and the catch-all 404, so none of them
@@ -17,8 +17,8 @@ const { emailBucket } = require('../utils/email');
 //   through if the store ever fails, so a limiter fault never blocks sign-in.
 // - In production the API sits behind two proxies and `trust proxy` is 1, so
 //   req.ip may be the inner proxy's address for everyone. So no key is the
-//   address alone: sign-in and reset add the email, and the link limiter adds
-//   the link itself. One person's expired link then never blocks anyone
+//   address alone, except the contact forms' client tier (see there): sign-in
+//   and reset add the email, and the link limiter adds the link itself. One person's expired link then never blocks anyone
 //   else's invitation. Guessing a link is no threat to limit: a link holds 64
 //   random hex characters, and query operators are refused (rejectQueryOperators).
 
@@ -116,6 +116,32 @@ const tokenLimiter = limiter({
     'Too many invalid or expired links. Wait 15 minutes, or ask your administrator for a new one.',
 });
 
+// The contact and volunteer forms need no sign-in, and each mails the address the
+// caller typed. With no limit anyone made ACS's mail server send 60 mails to one
+// stranger. Every form counts, sent or refused.
+//
+// The client-address tier is the one key on the address alone: it is there to cap
+// forms that each name a different person. While `trust proxy` is unconfirmed (see the note at
+// the top), everyone behind one proxy address may share it: then a flood of
+// forms can turn real visitors away for the rest of the hour.
+const CONTACT_REFUSED = 'Too many messages. Please try again in an hour.';
+
+// Forms naming one address, from anywhere.
+const contactRecipientLimiter = limiter({
+  windowMs: ONE_HOUR,
+  limit: 3,
+  keyGenerator: (req) => `contact-to:${bodyEmail(req)}`,
+  message: CONTACT_REFUSED,
+});
+
+// Forms from one client address, whatever they name.
+const contactClientLimiter = limiter({
+  windowMs: ONE_HOUR,
+  limit: 10,
+  keyGenerator: (req) => `contact-from:${clientIp(req)}`,
+  message: CONTACT_REFUSED,
+});
+
 /**
  * Mount the limiters. Call before the routes: Express runs middleware in the
  * order it was added.
@@ -124,6 +150,11 @@ const tokenLimiter = limiter({
 function applyRateLimiters(app) {
   app.use('/api/auth/signin', signinLimiter, signinEmailLimiter);
   app.use('/api/auth/forgot-password', passwordResetRequestLimiter);
+  app.use(
+    ['/api/contact/submit', '/api/contact/volunteer'],
+    contactClientLimiter,
+    contactRecipientLimiter
+  );
   app.use(
     [
       '/api/auth/reset-password',
