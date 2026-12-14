@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 
 const churchSchema = new mongoose.Schema(
   {
@@ -71,7 +72,7 @@ const churchSchema = new mongoose.Schema(
         },
       },
       phone: String,
-      website: String,
+      website: webUrl(),
       mailingAddress: {
         street: String,
         city: String,
@@ -241,8 +242,8 @@ const churchSchema = new mongoose.Schema(
 
     // Banner image
     primaryImage: {
-      url: String,
-      thumbnailUrl: String,
+      url: webUrl(),
+      thumbnailUrl: webUrl(),
       key: String,
       alt: { type: String, default: '' },
       mediaFileId: { type: mongoose.Schema.Types.ObjectId, ref: 'MediaFile' },

@@ -226,3 +226,48 @@ describe('a team role stays inside its team', () => {
     expect((await as('superAdmin').post('/api/team-types').send({ name: 'Real' })).status).toBe(201);
   });
 });
+
+// POST /api/assignments/invite-to-team created an account for any text with no
+// account behind it (no mail, no role, so only a super admin could clear it), and
+// answered 403 for an address with an account out of reach but 200 for a new one:
+// a team leader took addresses before their real admin could, and learned who has
+// an account anywhere. An invitation now lands only on an account the inviter may
+// add, and every well-formed address gets the same answer.
+describe('a team invitation creates no account and tells nothing about who has one', () => {
+  const invite = (who, email) =>
+    as(who).post('/api/assignments/invite-to-team').send({ teamId: TEAM_A, email });
+  const invitable = person(id(911), { church: chA, churchRole: CHURCH_VIEWER });
+  const answer = (res) => ({ status: res.status, body: res.body });
+
+  beforeAll(() => {
+    invitable.email = 'invitable@church-a.invalid';
+    people.elsewhere.email = 'elsewhere@church-b.invalid';
+    User.docs.push(invitable);
+  });
+
+  it('refuses text that is not an email address, and creates nothing', async () => {
+    const count = User.docs.length;
+    expect((await invite('leader', '<b>not an email</b>')).status).toBe(400);
+    // An operator would match whichever account sorts first.
+    expect((await invite('leader', { $gt: '' })).status).toBe(400);
+    expect(User.docs.length).toBe(count);
+  });
+
+  it('answers a new address, an account out of reach and one in reach alike', async () => {
+    const count = User.docs.length;
+    const fresh = await invite('leader', 'new.pastor@church-b.example');
+    const outOfReach = await invite('leader', people.elsewhere.email);
+    const inReach = await invite('leader', invitable.email);
+
+    expect(answer(fresh)).toEqual(answer(outOfReach));
+    expect(answer(inReach)).toEqual(answer(fresh));
+    expect(fresh.status).toBe(200);
+    expect(User.docs.length).toBe(count);
+  });
+
+  it('puts a pending row only on the account the leader may add', async () => {
+    const rows = (userId) => User.docs.find((doc) => doc._id === userId).teamAssignments;
+    expect(rows(invitable._id)).toEqual([expect.objectContaining({ teamId: TEAM_A, status: 'pending' })]);
+    expect(rows(people.elsewhere._id)).toEqual([]);
+  });
+});

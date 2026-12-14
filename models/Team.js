@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 const { activeMembersOf } = require('../utils/teamRoles');
 
 const teamSchema = new mongoose.Schema(
@@ -67,13 +68,13 @@ const teamSchema = new mongoose.Schema(
 
     // IMAGE FIELDS
     banner: {
-      url: String,
+      url: webUrl(),
       key: String, // Wasabi storage key for deletion
       alt: String, // Accessibility text
     },
 
     profilePhoto: {
-      url: String,
+      url: webUrl(),
       key: String, // Wasabi storage key for deletion
       alt: String, // Accessibility text
     },
@@ -482,7 +483,8 @@ teamSchema.post('save', async function (doc) {
         // Update without triggering middleware to avoid infinite loop
         await this.constructor.updateOne(
           { _id: doc._id },
-          { hierarchyPath: newPath }
+          { hierarchyPath: newPath },
+          { runValidators: true }
         );
       }
     }
@@ -516,7 +518,8 @@ teamSchema.pre('remove', async function (next) {
   const User = mongoose.model('User');
   await User.updateMany(
     { teamAssignments: { $elemMatch: { teamId: this._id } } },
-    { $pull: { teamAssignments: { teamId: this._id } } }
+    { $pull: { teamAssignments: { teamId: this._id } } },
+    { runValidators: true }
   );
   next();
 });

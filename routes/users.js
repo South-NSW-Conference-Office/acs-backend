@@ -7,12 +7,14 @@ const Conference = require('../models/Conference');
 const Church = require('../models/Church');
 const UserService = require('../services/userService');
 const { authenticateToken, authorize } = require('../middleware/auth');
+const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const authorizationService = require('../services/authorizationService');
 const secureQueryBuilder = require('../utils/secureQueryBuilder');
 const { AppError } = require('../middleware/errorHandler');
 const { isObjectIdHex } = require('../utils/objectId');
 const { validatePassword } = require('../config/security');
 const { TEAM_ROLES, activeMembersOf } = require('../utils/teamRoles');
+const { emailLookup } = require('../utils/email');
 
 const router = express.Router();
 
@@ -169,6 +171,8 @@ async function deriveHierarchicalAssignments(user) {
 
 // Apply authentication to all routes
 router.use(authenticateToken);
+// Every write here is audited: who, what, and from which address.
+router.use(auditLog());
 
 // GET /api/users - Get all users with pagination
 router.get(
@@ -603,13 +607,16 @@ router.post(
               [`${updateField}.$.assignedAt`]: new Date(),
               [`${updateField}.$.assignedBy`]: req.user._id,
             },
-          }
+          },
+          { runValidators: true }
         );
       } else {
         // Add new assignment
-        await User.findByIdAndUpdate(userId, {
-          $push: { [updateField]: assignment },
-        });
+        await User.findByIdAndUpdate(
+          userId,
+          { $push: { [updateField]: assignment } },
+          { runValidators: true }
+        );
       }
 
       // Fetch updated user with populated assignments
@@ -707,7 +714,8 @@ router.delete(
         {
           $pull: { [list]: { [entity]: organizationId } },
           $set: { unassignedBy: req.user._id },
-        }
+        },
+        { runValidators: true }
       );
 
       res.json({ success: true, message: 'Role removed' });
@@ -1023,7 +1031,7 @@ router.put(
       // If email is being updated, check if it's already taken
       if (updates.email) {
         const existingUser = await User.findOne({
-          email: updates.email,
+          email: emailLookup(updates.email),
           _id: { $ne: userId },
         });
         if (existingUser) {

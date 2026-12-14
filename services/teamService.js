@@ -206,7 +206,11 @@ class TeamService {
     }
 
     // Update team using $set with dot-notation
-    await Team.findByIdAndUpdate(teamId, { $set: dotFields });
+    await Team.findByIdAndUpdate(
+      teamId,
+      { $set: dotFields },
+      { runValidators: true }
+    );
 
     // Each service copies its team's church and path when saved
     // (models/Service.js), and the service checks and church lists read the
@@ -223,7 +227,8 @@ class TeamService {
                 churchId: updateFields.churchId,
                 hierarchyPath: `${updateFields.hierarchyPath}/service_${service._id}`,
               },
-            }
+            },
+            { runValidators: true }
           )
         )
       );

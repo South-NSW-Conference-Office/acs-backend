@@ -619,10 +619,14 @@ router.put(
       await conference.save();
 
       // Increment usage count for the media file
-      await MediaFile.findByIdAndUpdate(mediaFileId, {
-        $inc: { 'usage.total': 1 },
-        $set: { 'usage.lastUsed': new Date() },
-      });
+      await MediaFile.findByIdAndUpdate(
+        mediaFileId,
+        {
+          $inc: { 'usage.total': 1 },
+          $set: { 'usage.lastUsed': new Date() },
+        },
+        { runValidators: true }
+      );
 
       res.json({
         success: true,

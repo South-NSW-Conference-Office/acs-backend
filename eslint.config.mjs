@@ -61,10 +61,21 @@ export default [
   },
   // The one list of team roles.
   { files: ['utils/teamRoles.js'], rules: { 'acs/team-roles-one-list': 'off' } },
+  // The one place that decides what an email address is. Tests and attacks read fixtures by email.
+  {
+    files: ['utils/email.js', '__tests__/**', 'security/attacks/**'],
+    rules: { 'acs/email-one-form': 'off' },
+  },
   // The attack scripts print what they see and check role names in API replies.
   {
     files: ['security/attacks/**'],
     rules: { 'no-console': 'off', 'acs/super-admin-via-service': 'off' },
+  },
+  // Operator-run data scripts and test fixtures never carry a request's input, and the
+  // fixtures plant rows the schema would refuse on purpose.
+  {
+    files: ['migrations/**', 'scripts/**', '__tests__/**', 'security/attacks/**'],
+    rules: { 'acs/update-runs-validators': 'off' },
   },
   // Team.addMember is the primitive; whoever calls it checks canAddToTeam. Fixtures plant rows.
   {

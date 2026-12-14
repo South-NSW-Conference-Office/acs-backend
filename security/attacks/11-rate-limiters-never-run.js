@@ -20,6 +20,9 @@ run('11 rate limiters are registered after the routes and never run', async (ctx
     const res = await ctx.agent.post('/api/auth/forgot-password').send({ email: ctx.users.confAdminA1.email });
     fp.push(res.status);
   }
+  // forgot-password answers first and mails after.
+  await ctx.mailTo(ctx.users.confAdminA1.email, before);
+  await new Promise((done) => setTimeout(done, 200));
   r.step('10 forgot-password requests for one victim (passwordResetLimiter: max 3 per hour)',
     `statuses: ${fp.join(' ')}; reset emails handed to the mail transport (stub): ${ctx.sent.length - before}`,
     '429 from the 4th request on; at most 3 emails', !fp.includes(429));

@@ -408,7 +408,11 @@ router.put(
       const dotUpdates = toDotNotation(filtered);
       dotUpdates.updatedBy = req.user._id;
 
-      await Service.findByIdAndUpdate(service._id, { $set: dotUpdates });
+      await Service.findByIdAndUpdate(
+        service._id,
+        { $set: dotUpdates },
+        { runValidators: true }
+      );
       const updated = await Service.findById(service._id)
         .populate('teamId', 'name category')
         .populate('churchId', 'name');

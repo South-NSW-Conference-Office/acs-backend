@@ -1,14 +1,18 @@
 const express = require('express');
+const { body, validationResult } = require('express-validator');
 const router = express.Router();
 const UniversalAssignmentService = require('../services/universalAssignmentService');
 const authorizationService = require('../services/authorizationService');
 const Team = require('../models/Team');
 const { authenticateToken } = require('../middleware/auth');
+const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const { NotFoundError } = require('../middleware/errorHandler');
 const { TEAM_ROLES } = require('../utils/teamRoles');
 
 // Middleware to ensure user is authenticated
 router.use(authenticateToken);
+// Every write here is audited: who, what, and from which address.
+router.use(auditLog());
 
 // Whether the caller may read this user (authorizationService.canActOnUser),
 // as GET /api/users/:id decides. These routes called canAccessUser, which does
@@ -310,52 +314,60 @@ router.get('/team-suggestions/:userId', async (req, res, next) => {
 
 /**
  * @route   POST /api/assignments/invite-to-team
- * @desc    Create team invitation for user (preserves existing invitation system)
+ * @desc    Give a pending team invitation to the account with this email, if the
+ *          caller may add that person to the team. It never creates an account,
+ *          and every well-formed address gets the same answer, so it tells
+ *          nobody who has an account.
  * @access  Private
  */
-router.post('/invite-to-team', async (req, res, next) => {
-  try {
-    const { teamId, email, role = 'member', personalMessage = '' } = req.body;
+router.post(
+  '/invite-to-team',
+  // Stored addresses are lowercase (models/User.js).
+  body('email').isString().trim().isEmail().toLowerCase(),
+  async (req, res, next) => {
+    try {
+      const { teamId, email, role = 'member', personalMessage = '' } = req.body;
 
-    if (!teamId || !email) {
-      return res.status(400).json({
-        success: false,
-        error: 'Team ID and email are required',
-      });
-    }
+      if (!teamId || !validationResult(req).isEmpty()) {
+        return res.status(400).json({
+          success: false,
+          error: 'A team ID and a valid email address are required',
+        });
+      }
 
-    // Check permission
-    const hasPermission =
-      await UniversalAssignmentService.validateAssignmentPermission(
-        req.user,
+      // Check permission
+      const hasPermission =
+        await UniversalAssignmentService.validateAssignmentPermission(
+          req.user,
+          teamId,
+          { role }
+        );
+
+      if (!hasPermission) {
+        return res.status(403).json({
+          success: false,
+          error: 'Insufficient permissions to invite users to this team',
+        });
+      }
+
+      await UniversalAssignmentService.createTeamInvitation(
         teamId,
-        { role }
+        email,
+        role,
+        req.user,
+        personalMessage
       );
 
-    if (!hasPermission) {
-      return res.status(403).json({
-        success: false,
-        error: 'Insufficient permissions to invite users to this team',
+      res.json({
+        success: true,
+        message:
+          'If this address belongs to someone you may add to this team, they now have a pending invitation.',
       });
+    } catch (error) {
+      next(error);
     }
-
-    const result = await UniversalAssignmentService.createTeamInvitation(
-      teamId,
-      email,
-      role,
-      req.user,
-      personalMessage
-    );
-
-    res.json({
-      success: true,
-      message: 'Team invitation sent successfully',
-      invitation: result,
-    });
-  } catch (error) {
-    next(error);
   }
-});
+);
 
 /**
  * @route   GET /api/assignments/team/:teamId/members

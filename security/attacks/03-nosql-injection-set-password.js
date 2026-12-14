@@ -12,7 +12,7 @@ run('03 unauthenticated NoSQL injection in /api/auth/verify-email-and-set-passwo
     emailVerificationExpires: new Date(Date.now() + 72 * 3600e3),
   });
 
-  const probe = await ctx.agent.get('/api/auth/check-verification-token/not-the-token');
+  const probe = await ctx.agent.post('/api/auth/check-verification-token').send({ token: 'not-the-token' });
   r.step('control: a wrong token string', `HTTP ${probe.status} "${probe.body.message}"`, 'HTTP 400', probe.status !== 400);
 
   const pw = 'Attacker!Owns#This2026';

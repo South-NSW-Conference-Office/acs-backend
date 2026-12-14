@@ -2,6 +2,7 @@ const express = require('express');
 const { body, validationResult, query } = require('express-validator');
 const Role = require('../models/Role');
 const { authenticateToken, authorize } = require('../middleware/auth');
+const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const authorizationService = require('../services/authorizationService');
 
 const router = express.Router();
@@ -28,6 +29,8 @@ function refuseMissing(user, permissions) {
 
 // Apply authentication to all routes
 router.use(authenticateToken);
+// Every write here is audited: who, what, and from which address.
+router.use(auditLog());
 
 // POST /api/roles/:id/reset - Reset system role to defaults
 router.post('/:id/reset', authorize('*'), async (req, res) => {

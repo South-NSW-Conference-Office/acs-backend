@@ -7,14 +7,17 @@ const request = require('supertest');
 // setup". Anyone could test a list of emails and learn who works where, and
 // which invitations were still open.
 //
-// Now all three get the same 401 and the same body. The account lock (423 after
-// five wrong passwords) is unchanged.
+// Now all three get the same 401 and the same body.
 
 const mockState = { user: null };
 
 jest.mock('../services/emailService', () => ({}));
 jest.mock('../services/tokenService', () => ({
   isBlacklisted: jest.fn().mockResolvedValue(false),
+  generateSingleToken: () => 'session-token',
+}));
+jest.mock('../services/hierarchicalAuthService', () => ({
+  getUserHighestAssignment: async () => null,
 }));
 jest.mock('../models/User', () => ({
   findOne: () => ({ populate: async () => mockState.user }),
@@ -36,7 +39,6 @@ function account(fields = {}) {
     _id: 'user-1',
     email: 'someone@example.com',
     password: '$2a$12$stored-hash',
-    failedLoginAttempts: 0,
     comparePassword: async () => false,
     save: async () => {},
     ...fields,
@@ -64,22 +66,33 @@ describe('POST /api/auth/signin refusals', () => {
     }
   });
 
-  it('still counts wrong passwords towards the lock', async () => {
-    const user = account({ failedLoginAttempts: 4 });
-    mockState.user = user;
+  // A per-account lock (423 after five wrong passwords) answered only for real
+  // accounts, and let a stranger keep the owner out. The rate limiter limits
+  // guessing now, keyed the same whether or not the account exists.
+  it('answers six wrong passwords for an account as it answers an unknown email', async () => {
+    const answers = async (user) => {
+      const seen = [];
+      for (let i = 0; i < 6; i++) {
+        mockState.user = user;
+        const res = await signIn();
+        seen.push([res.status, res.body]);
+      }
+      return seen;
+    };
 
-    const res = await signIn();
-
-    expect(res.status).toBe(401);
-    expect(user.failedLoginAttempts).toBe(5);
-    expect(user.lockUntil).toBeInstanceOf(Date);
+    expect(await answers(account())).toEqual(await answers(null));
   });
 
-  it('still answers 423 while the account is locked', async () => {
-    mockState.user = account({ lockUntil: new Date(Date.now() + 60000) });
+  it('lets the owner in with the right password after wrong ones', async () => {
+    const user = account();
+    for (let i = 0; i < 6; i++) {
+      mockState.user = user;
+      await signIn();
+    }
+    mockState.user = { ...user, comparePassword: async () => true };
 
     const res = await signIn();
 
-    expect(res.status).toBe(423);
+    expect(res.status).toBe(200);
   });
 });

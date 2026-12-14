@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 const bcrypt = require('bcryptjs');
 const { TEAM_ROLES } = require('../utils/teamRoles');
+const { storedEmail } = require('../utils/email');
 
 // Enhanced team assignment schema - now the primary assignment method
 const teamAssignmentSchema = new mongoose.Schema({
@@ -115,12 +117,12 @@ const userSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    // Every write and every query filter on email goes through storedEmail.
     email: {
       type: String,
       required: true,
       unique: true,
-      lowercase: true,
-      trim: true,
+      set: storedEmail,
     },
     password: {
       type: String,
@@ -161,9 +163,7 @@ const userSchema = new mongoose.Schema(
       default: false,
     },
     avatar: {
-      url: {
-        type: String,
-      },
+      url: webUrl(),
       key: {
         type: String,
       },
@@ -229,14 +229,6 @@ const userSchema = new mongoose.Schema(
     },
     lastLoginAt: {
       type: Date,
-    },
-    failedLoginAttempts: {
-      type: Number,
-      default: 0,
-    },
-    lockUntil: {
-      type: Date,
-      default: null,
     },
     // Set on every password write. authenticateToken refuses tokens issued before it.
     passwordChangedAt: {

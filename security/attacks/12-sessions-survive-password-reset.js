@@ -7,7 +7,7 @@ run('12 an already-issued session token keeps working after the password is rese
   const stolen = await ctx.login(victim.email); // token an attacker already holds
 
   await ctx.agent.post('/api/auth/forgot-password').send({ email: victim.email });
-  const mail = ctx.sent[ctx.sent.length - 1];
+  const mail = await ctx.mailTo(victim.email);
   const resetToken = /reset-password\?token=([a-f0-9]+)/.exec(mail.html)[1];
   const newPw = 'Brand!New#Passw0rd2026';
   const reset = await ctx.agent.post('/api/auth/reset-password').send({ token: resetToken, password: newPw });
