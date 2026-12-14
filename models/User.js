@@ -231,14 +231,6 @@ const userSchema = new mongoose.Schema(
     lastLoginAt: {
       type: Date,
     },
-    failedLoginAttempts: {
-      type: Number,
-      default: 0,
-    },
-    lockUntil: {
-      type: Date,
-      default: null,
-    },
     // Set on every password write. authenticateToken refuses tokens issued before it.
     passwordChangedAt: {
       type: Date,

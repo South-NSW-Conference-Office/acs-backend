@@ -40,15 +40,53 @@ const clientIp = (req) => ipKeyGenerator(req.ip || '');
 // One key per mailbox: victim+1@ and victim+2@ are the same person to the routes.
 const bodyEmail = (req) => emailBucket(req.body?.email);
 
-// Failed sign-ins for one email from one address. Successful ones do not count.
+// Sign-in guessing is limited here and nowhere else. routes/auth.js locked an
+// account after five wrong passwords: only a real account answered 423, the
+// count was read and saved per request (40 parallel guesses were all checked),
+// and a stranger kept the owner out. These keys are the same whether or not the
+// account exists, and each counts before the route runs. Successful sign-ins do
+// not count, and a completed password reset clears the email's keys.
+//
+// Accepted: a stranger can use up an email's 20 and keep its owner out for 15
+// minutes; the reset link lets them back in. Once `trust proxy` is known to give
+// the client's address, the address tier can carry more of the load.
+const SIGNIN_REFUSED =
+  'Too many failed sign-in attempts. Wait 15 minutes, or reset your password.';
+const signinKey = (req) => `signin:${clientIp(req)}:${bodyEmail(req)}`;
+const signinEmailKey = (req) => `signin-email:${bodyEmail(req)}`;
+
+// Failed sign-ins for one email from one client address.
 const signinLimiter = limiter({
   windowMs: FIFTEEN_MINUTES,
   limit: 10,
   skipSuccessfulRequests: true,
-  keyGenerator: (req) => `signin:${clientIp(req)}:${bodyEmail(req)}`,
-  message:
-    'Too many failed sign-in attempts. Wait 15 minutes, or reset your password.',
+  keyGenerator: signinKey,
+  message: SIGNIN_REFUSED,
 });
+
+// Failed sign-ins for one email from anywhere, so guesses spread over many
+// addresses are capped too. No RateLimit headers: they would replace those of
+// the per-address tier, the one a person signing in meets first.
+const signinEmailLimiter = limiter({
+  windowMs: FIFTEEN_MINUTES,
+  limit: 20,
+  standardHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: signinEmailKey,
+  message: SIGNIN_REFUSED,
+});
+
+/**
+ * After a completed password reset: the email's owner may sign in again, from
+ * the address the reset came from.
+ */
+async function clearSigninLimits(req, email) {
+  const owner = { ip: req.ip, body: { email } };
+  await Promise.all([
+    signinLimiter.resetKey(signinKey(owner)),
+    signinEmailLimiter.resetKey(signinEmailKey(owner)),
+  ]);
+}
 
 // Reset emails sent to one address. Every request counts: the reply is the same
 // whether or not the account exists.
@@ -84,7 +122,7 @@ const tokenLimiter = limiter({
  * @param {Express.Application} app
  */
 function applyRateLimiters(app) {
-  app.use('/api/auth/signin', signinLimiter);
+  app.use('/api/auth/signin', signinLimiter, signinEmailLimiter);
   app.use('/api/auth/forgot-password', passwordResetRequestLimiter);
   app.use(
     [
@@ -97,4 +135,4 @@ function applyRateLimiters(app) {
   );
 }
 
-module.exports = { applyRateLimiters };
+module.exports = { applyRateLimiters, clearSigninLimits };

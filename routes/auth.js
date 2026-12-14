@@ -10,6 +10,7 @@ const tokenService = require('../services/tokenService');
 const logger = require('../services/loggerService');
 const { validatePassword } = require('../config/security');
 const { emailLookup } = require('../utils/email');
+const { clearSigninLimits } = require('../middleware/rateLimiter');
 const bcrypt = require('bcryptjs');
 
 const router = express.Router();
@@ -391,37 +392,18 @@ router.post(
         return res.status(401).json(SIGNIN_REFUSED);
       }
 
-      // Check if account is locked
-      if (user.lockUntil && user.lockUntil > Date.now()) {
-        return res.status(423).json({
-          success: false,
-          message: 'Account temporarily locked. Try again later.',
-        });
-      }
-
       // An invited user who has not set a password yet.
       if (!user.password) {
         await spendPasswordCheck(password);
         return res.status(401).json(SIGNIN_REFUSED);
       }
 
-      // Check password
-      const isValidPassword = await user.comparePassword(password);
-      if (!isValidPassword) {
-        // Increment failed login attempts
-        user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
-        if (user.failedLoginAttempts >= 5) {
-          user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
-        }
-        await user.save();
-
+      // No per-account lock: the rate limiter in front of this route limits
+      // guessing (middleware/rateLimiter.js). A lock here answered 423 only for
+      // real accounts and let a stranger keep the owner out.
+      if (!(await user.comparePassword(password))) {
         return res.status(401).json(SIGNIN_REFUSED);
       }
-
-      // Reset failed login attempts on successful login
-      user.failedLoginAttempts = 0;
-      user.lockUntil = null;
-      await user.save();
 
       // Generate JWT token using token service
       const token = tokenService.generateSingleToken(user);
@@ -808,6 +790,8 @@ router.post(
       user.resetPasswordToken = undefined;
       user.resetPasswordExpires = undefined;
       await user.save();
+      // Whoever ran up this email's failed sign-ins, its owner is back in.
+      await clearSigninLimits(req, user.email);
 
       res.status(200).json({
         success: true,

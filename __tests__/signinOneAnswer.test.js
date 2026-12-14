@@ -39,7 +39,6 @@ function account(fields = {}) {
     _id: 'user-1',
     email: 'someone@example.com',
     password: '$2a$12$stored-hash',
-    failedLoginAttempts: 0,
     comparePassword: async () => false,
     save: async () => {},
     ...fields,
