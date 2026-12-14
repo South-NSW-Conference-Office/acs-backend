@@ -1159,6 +1159,42 @@ const webUrlPaths = {
   },
 };
 
+// services/emailService.js built its HTML mails with plain template strings, so
+// `Hello ${user.name},` put a church admin's own headings and links into a real
+// ACS invitation. An HTML mail is built with the html tag (utils/html.js), which
+// escapes every value; raw() takes only a fixed fragment of our own markup.
+const isStaticString = (node) =>
+  (node?.type === 'Literal' && typeof node.value === 'string') ||
+  (node?.type === 'TemplateLiteral' && node.expressions.length === 0);
+
+const htmlMailEscaped = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-data)', 'HTML mail is built with the html tag, which escapes every value.'),
+    messages: {
+      untagged:
+        'This HTML puts values in as markup, so a name like "</p><a href=...>" becomes part of the mail. Build it with the html tag from utils/html.js, which escapes every value.',
+      raw: 'raw() puts its argument in as markup. Give it a fixed string of our own markup; anything a person typed goes in through the html tag as text.',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      Property(node) {
+        if (node.parent.type !== 'ObjectExpression' || node.computed || (node.key.name ?? node.key.value) !== 'html') return;
+        const value = node.value;
+        const tagged = value.type === 'TaggedTemplateExpression' && value.tag.type === 'Identifier' && value.tag.name === 'html';
+        if (!tagged && !isStaticString(value)) context.report({ node: value, messageId: 'untagged' });
+      },
+      CallExpression(node) {
+        if (node.callee.type === 'Identifier' && node.callee.name === 'raw' && !isStaticString(node.arguments[0])) {
+          context.report({ node, messageId: 'raw' });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -1185,6 +1221,7 @@ export const plugin = {
     'member-exists': memberExists,
     'update-runs-validators': updateRunsValidators,
     'web-url-paths': webUrlPaths,
+    'html-mail-escaped': htmlMailEscaped,
   },
 };
 

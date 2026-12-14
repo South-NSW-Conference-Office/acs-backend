@@ -528,3 +528,25 @@ run(
     ["const s = { seo: { ogImage: String }, testimonials: [{ quote: String, image: String }], 'href': String };", 3],
   ]
 );
+
+run(
+  'html-mail-escaped',
+  [
+    // services/emailService.js after the fix
+    "const { html } = require('../utils/html'); const mail = { to, subject: 'Welcome', html: html`<p>Hello ${user.name},</p>`, text: `Hello ${user.name},` };",
+    "const mail = { html: html`<p>${needsPasswordSetup ? raw('<p>Choose a password.</p>') : ''}</p>` };",
+    // Fixed markup needs no tag.
+    "const mail = { html: '<p>Thank you.</p>' }; const other = { html: `<p>Thank you.</p>` };",
+  ],
+  [
+    // services/emailService.js before the fix
+    ['const mail = { to: user.email, html: `<p>Hello ${user.name},</p>` };', 1],
+    ["const mail = { html: '<p>Hello ' + user.name + '</p>' };", 1],
+    ['const mail = { html: body };', 1],
+    // Another tag escapes nothing.
+    ['const mail = { html: String.raw`<p>${user.name}</p>` };', 1],
+    // raw() of anything but fixed markup.
+    ['const mail = { html: html`<p>${raw(user.name)}</p>` };', 1],
+    ['const mail = { html: html`${raw(`<p>${note}</p>`)}` };', 1],
+  ]
+);
