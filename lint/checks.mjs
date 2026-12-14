@@ -132,6 +132,25 @@ function checkDockerfileUsesLock(repo) {
   return problems;
 }
 
+// A connection string with its password inline hands it to everyone who reads the repo, its
+// history or an image built from it. A placeholder (<password>, ${MONGO_PASSWORD}, CHANGEME) is fine.
+// Problems name the file and line only, never the password.
+const INLINE_PASSWORD = /\b(mongodb(?:\+srv)?|postgres(?:ql)?|rediss?|amqps?|smtps?):\/\/[^\s:@/'"`]*:([^\s@/'"`]+)@/gi;
+const PLACEHOLDER = /^(?:<[^<>]*>|\$\{?\w+\}?|\*+|change_?me)$/i;
+
+function checkNoInlinePasswords(repo) {
+  const problems = [];
+  for (const file of repoFiles(repo)) {
+    const text = readFileSync(path.join(repo, file), 'utf8');
+    if (text.includes('\0')) continue;
+    for (const hit of text.matchAll(INLINE_PASSWORD)) {
+      if (PLACEHOLDER.test(hit[2])) continue;
+      problems.push(`${file}:${lineOf(text, hit.index)} holds the password of a ${hit[1]}:// address. Fix: read the address from the environment, and change the password: git history and built images keep it`);
+    }
+  }
+  return problems;
+}
+
 // Jobs in these files run on the morpheus runner when the CI_RUNNER variable is set, and they run PR code.
 const CI_RUNNER_WORKFLOWS = ['guards.yml', 'test.yml'];
 const CI_RUNNER = /vars\.CI_RUNNER|morpheus-ci/;
@@ -175,6 +194,7 @@ export const CHECKS = [
   { name: 'production-from-main', bug: '"Run workflow" on any branch republished :latest and redeployed production from that branch', run: checkProductionFromMain },
   { name: 'actions-pinned', bug: 'Deploy workflows ran third-party actions by tag, which their owners can move to new code', run: checkActionsPinned },
   { name: 'dockerfile-uses-lock', bug: "The public site's image ran npm install without package-lock.json, so production got untested versions", run: checkDockerfileUsesLock },
+  { name: 'no-inline-passwords', bug: 'A migration held the MongoDB Atlas user and password, in git and in every backend image', run: checkNoInlinePasswords },
 ];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
