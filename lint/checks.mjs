@@ -82,6 +82,22 @@ function checkProductionFromMain(repo) {
     );
 }
 
+// A third-party action runs with the job's token and secrets, and its owner can move a tag to new
+// code. Only GitHub's own actions may go by tag; every other one is pinned to a commit.
+const GITHUB_OWNED = /^(actions|github)\//;
+const PINNED = /@([0-9a-f]{40}|sha256:[0-9a-f]{64})$/;
+
+function checkActionsPinned(repo) {
+  return workflows(repo).flatMap(({ name, text }) =>
+    [...text.matchAll(/^[ \t]*(?:-[ \t]*)?uses:[ \t]*['"]?([^\s'"#]+)/gm)]
+      .filter(([, action]) => !action.startsWith('./') && !GITHUB_OWNED.test(action) && !PINNED.test(action))
+      .map(
+        (hit) =>
+          `.github/workflows/${name}:${lineOf(text, hit.index)} runs ${hit[1]} by tag, so whoever moves the tag runs code with this job's token. Fix: pin the tag's full commit SHA and name the tag in a comment (uses: owner/action@<sha> # v1.2.3)`
+      )
+  );
+}
+
 // Jobs in these files run on the morpheus runner when the CI_RUNNER variable is set, and they run PR code.
 const CI_RUNNER_WORKFLOWS = ['guards.yml', 'test.yml'];
 const CI_RUNNER = /vars\.CI_RUNNER|morpheus-ci/;
@@ -123,6 +139,7 @@ export const CHECKS = [
   { name: 'deploy-never-cancels', bug: 'docker-deploy*.yml cancelled a running deploy when a second merge landed', run: checkDeployNeverCancels },
   { name: 'ci-runner-safe', bug: 'PR code on the self-hosted runner must not see secrets or write access', run: checkCiRunnerSafe },
   { name: 'production-from-main', bug: '"Run workflow" on any branch republished :latest and redeployed production from that branch', run: checkProductionFromMain },
+  { name: 'actions-pinned', bug: 'Deploy workflows ran third-party actions by tag, which their owners can move to new code', run: checkActionsPinned },
 ];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
