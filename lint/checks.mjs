@@ -39,6 +39,49 @@ function checkDeployNeverCancels(repo) {
     );
 }
 
+// Each job's name, line and `if:`, read from the two-space `jobs:` block these workflows use.
+function jobsOf(text) {
+  const lines = text.split(/\r?\n/);
+  const jobs = [];
+  let inJobs = false;
+  lines.forEach((line, index) => {
+    if (/^\S/.test(line)) inJobs = /^jobs:/.test(line);
+    const job = inJobs && line.match(/^ {2}([\w-]+):/);
+    if (job) jobs.push({ name: job[1], line: index + 1, condition: '' });
+    const condition = inJobs && jobs.length > 0 && line.match(/^ {4}if:\s*(.*)$/);
+    if (!condition) return;
+    let text = condition[1];
+    for (let next = index + 1; /^ {6,}\S/.test(lines[next] ?? ''); next++) text += ` ${lines[next].trim()}`;
+    jobs.at(-1).condition = text.replace(/^[>|][-+]?\s*/, '');
+  });
+  return jobs;
+}
+
+// "Run workflow" starts a workflow from any branch, so a job that publishes or deploys production
+// must check the branch itself: github.ref == 'refs/heads/main', joined to the rest by && only.
+const MAIN_ONLY = "github.ref == 'refs/heads/main'";
+function isMainOnly(condition) {
+  let top = condition.replace(/^\$\{\{|\}\}$/g, '').replace(/\s+/g, ' ').trim();
+  while (/\([^()]*\)/.test(top)) top = top.replace(/\([^()]*\)/g, 'x');
+  return (top === MAIN_ONLY || top.startsWith(`${MAIN_ONLY} &&`)) && !top.includes('||');
+}
+
+const onBlock = (text) => text.match(/^on:.*(?:\r?\n(?:[ \t].*|[ \t]*(?=\r?\n)))*/m)?.[0] ?? '';
+const publishesProduction = ({ name, text }) => name === 'release.yml' || (name.includes('deploy') && /\bmain\b/.test(onBlock(text)));
+
+function checkProductionFromMain(repo) {
+  return workflows(repo)
+    .filter(publishesProduction)
+    .flatMap(({ name, text }) =>
+      jobsOf(text)
+        .filter((job) => !isMainOnly(job.condition))
+        .map(
+          (job) =>
+            `.github/workflows/${name}:${job.line} job ${job.name} runs from whatever branch "Run workflow" picks, and publishes or deploys production. Fix: start its if: with ${MAIN_ONLY}, joined to any other condition with &&`
+        )
+    );
+}
+
 // Jobs in these files run on the morpheus runner when the CI_RUNNER variable is set, and they run PR code.
 const CI_RUNNER_WORKFLOWS = ['guards.yml', 'test.yml'];
 const CI_RUNNER = /vars\.CI_RUNNER|morpheus-ci/;
@@ -79,6 +122,7 @@ export const CHECKS = [
   { name: 'tests-tracked', bug: '.gitignore listed __tests__/ and *.test.js, so no test reached git or CI', run: checkTestsTracked },
   { name: 'deploy-never-cancels', bug: 'docker-deploy*.yml cancelled a running deploy when a second merge landed', run: checkDeployNeverCancels },
   { name: 'ci-runner-safe', bug: 'PR code on the self-hosted runner must not see secrets or write access', run: checkCiRunnerSafe },
+  { name: 'production-from-main', bug: '"Run workflow" on any branch republished :latest and redeployed production from that branch', run: checkProductionFromMain },
 ];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

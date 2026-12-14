@@ -91,6 +91,30 @@ describe('ci-runner-safe', () => {
   });
 });
 
+describe('production-from-main', () => {
+  const deploy = (guard) =>
+    `on:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs:\n  build-and-push:\n${guard}    runs-on: ubuntu-latest\n  deploy:\n    if: >-\n      github.ref == 'refs/heads/main'\n      && (vars.HOST == 'gcp' || vars.HOST == 'both')\n    runs-on: ubuntu-latest\n`;
+  const problems = (files) => run('production-from-main', folderWith(files));
+  it('fails when a production deploy job runs from any branch', () => {
+    const found = problems({ '.github/workflows/docker-deploy.yml': deploy('') });
+    assert.equal(found.length, 1);
+    assert.match(found[0], /docker-deploy\.yml:6 job build-and-push/);
+    assert.equal(problems({ '.github/workflows/docker-deploy.yml': deploy("    if: vars.HOST != 'gcp'\n") }).length, 1);
+    assert.equal(problems({ '.github/workflows/release.yml': deploy('').replace('  push:\n    branches: [main]\n', '') }).length, 1);
+  });
+  it('fails when || lets the job run from another branch anyway', () => {
+    const guard = "    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'\n";
+    assert.equal(problems({ '.github/workflows/docker-deploy.yml': deploy(guard) }).length, 1);
+  });
+  it('passes when every job is main-only, and leaves staging deploys alone', () => {
+    const folder = {
+      '.github/workflows/docker-deploy.yml': deploy("    if: ${{ github.ref == 'refs/heads/main' && vars.HOST != 'gcp' }}\n"),
+      '.github/workflows/docker-deploy-staging.yml': deploy('').replace('[main]', '[staging]'),
+    };
+    assert.deepEqual(problems(folder), []);
+  });
+});
+
 describe('this repo', () => {
   for (const check of CHECKS) {
     it(`passes ${check.name}`, () => assert.deepEqual(check.run(repoRoot), []));
