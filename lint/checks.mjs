@@ -98,6 +98,40 @@ function checkActionsPinned(repo) {
   );
 }
 
+// Tracked files plus new ones git would add, so a check sees a file before its first commit.
+function repoFiles(repo) {
+  const result = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: repo, encoding: 'utf8' });
+  if (result.status !== 0 || result.error) throw new Error(`git ls-files failed: ${result.stderr || result.error}`);
+  return [...new Set(result.stdout.split('\0'))].filter((file) => file && existsSync(path.join(repo, file)));
+}
+
+// npm install resolves versions afresh and ignores package-lock.json; npm ci installs exactly the lock.
+function checkDockerfileUsesLock(repo) {
+  const problems = [];
+  for (const file of repoFiles(repo).filter((name) => /(^|\/)Dockerfile[^/]*$|\.dockerfile$/i.test(name))) {
+    let lockCopied = false;
+    let inRun = false;
+    readFileSync(path.join(repo, file), 'utf8')
+      .split(/\r?\n/)
+      .forEach((line, index) => {
+        if (/^\s*COPY\s+(?:--\S+\s+)*(?:.*\bpackage-lock\.json\b|\.\/?\s)/i.test(line)) lockCopied = true;
+        inRun = inRun || /^\s*RUN\s/i.test(line);
+        if (inRun) {
+          for (const command of line.split(/&&|\|\||;/)) {
+            const where = `${file}:${index + 1}`;
+            if (/\bnpm\s+(install|i|add|update)\b/.test(command) && !/\s(-g|--global)\b/.test(command)) {
+              problems.push(`${where} installs with npm install, which ignores package-lock.json, so the image gets versions nothing tested. Fix: COPY package.json package-lock.json ./ then RUN npm ci`);
+            } else if (/\bnpm\s+ci\b/.test(command) && !lockCopied) {
+              problems.push(`${where} runs npm ci before package-lock.json is copied in. Fix: COPY package.json package-lock.json ./ first`);
+            }
+          }
+        }
+        inRun = inRun && /\\\s*$/.test(line);
+      });
+  }
+  return problems;
+}
+
 // Jobs in these files run on the morpheus runner when the CI_RUNNER variable is set, and they run PR code.
 const CI_RUNNER_WORKFLOWS = ['guards.yml', 'test.yml'];
 const CI_RUNNER = /vars\.CI_RUNNER|morpheus-ci/;
@@ -140,6 +174,7 @@ export const CHECKS = [
   { name: 'ci-runner-safe', bug: 'PR code on the self-hosted runner must not see secrets or write access', run: checkCiRunnerSafe },
   { name: 'production-from-main', bug: '"Run workflow" on any branch republished :latest and redeployed production from that branch', run: checkProductionFromMain },
   { name: 'actions-pinned', bug: 'Deploy workflows ran third-party actions by tag, which their owners can move to new code', run: checkActionsPinned },
+  { name: 'dockerfile-uses-lock', bug: "The public site's image ran npm install without package-lock.json, so production got untested versions", run: checkDockerfileUsesLock },
 ];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
