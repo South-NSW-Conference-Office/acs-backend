@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const { ipKeyGenerator } = require('express-rate-limit');
 const { emailBucket } = require('../utils/email');
+const { recordSecurityEvent } = require('../services/securityEvents');
 
 // Limits on the endpoints anyone can call without signing in: sign-in, password
 // reset, the invitation links and the contact forms. app.js mounts them ahead of
@@ -25,12 +26,22 @@ const { emailBucket } = require('../utils/email');
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
 const ONE_HOUR = 60 * 60 * 1000;
 
-const limiter = ({ message, ...options }) =>
+// Each refusal answers 429 with `message`. The first refusal of a window is
+// logged and audited with the email and client address; later ones in the same
+// window only reach the request log, so a flood writes one entry, not thousands.
+const limiter = ({ name, message, ...options }) =>
   rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     passOnStoreError: true,
     handler: (req, res) => {
+      if (req.rateLimit.used === req.rateLimit.limit + 1) {
+        recordSecurityEvent(req, 'rate_limit.refused', {
+          email: req.body?.email,
+          statusCode: 429,
+          limit: name,
+        });
+      }
       res.status(429).json({ success: false, message });
     },
     ...options,
@@ -57,6 +68,7 @@ const signinEmailKey = (req) => `signin-email:${bodyEmail(req)}`;
 
 // Failed sign-ins for one email from one client address.
 const signinLimiter = limiter({
+  name: 'signin',
   windowMs: FIFTEEN_MINUTES,
   limit: 10,
   skipSuccessfulRequests: true,
@@ -68,6 +80,7 @@ const signinLimiter = limiter({
 // addresses are capped too. No RateLimit headers: they would replace those of
 // the per-address tier, the one a person signing in meets first.
 const signinEmailLimiter = limiter({
+  name: 'signin-email',
   windowMs: FIFTEEN_MINUTES,
   limit: 20,
   standardHeaders: false,
@@ -91,6 +104,7 @@ async function clearSigninLimits(req, email) {
 // Reset emails sent to one address. Every request counts: the reply is the same
 // whether or not the account exists.
 const passwordResetRequestLimiter = limiter({
+  name: 'forgot-password',
   windowMs: ONE_HOUR,
   limit: 5,
   keyGenerator: (req) => `forgot:${clientIp(req)}:${bodyEmail(req)}`,
@@ -108,6 +122,7 @@ const presentedLink = (req) =>
 
 // Retries of one invitation or reset link that did not work. A valid link never counts.
 const tokenLimiter = limiter({
+  name: 'link',
   windowMs: FIFTEEN_MINUTES,
   limit: 5,
   skipSuccessfulRequests: true,
@@ -128,6 +143,7 @@ const CONTACT_REFUSED = 'Too many messages. Please try again in an hour.';
 
 // Forms naming one address, from anywhere.
 const contactRecipientLimiter = limiter({
+  name: 'contact-to',
   windowMs: ONE_HOUR,
   limit: 3,
   keyGenerator: (req) => `contact-to:${bodyEmail(req)}`,
@@ -136,6 +152,7 @@ const contactRecipientLimiter = limiter({
 
 // Forms from one client address, whatever they name.
 const contactClientLimiter = limiter({
+  name: 'contact-from',
   windowMs: ONE_HOUR,
   limit: 10,
   keyGenerator: (req) => `contact-from:${clientIp(req)}`,

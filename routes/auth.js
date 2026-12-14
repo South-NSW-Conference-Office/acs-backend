@@ -11,6 +11,7 @@ const logger = require('../services/loggerService');
 const { validatePassword } = require('../config/security');
 const { emailLookup } = require('../utils/email');
 const { clearSigninLimits } = require('../middleware/rateLimiter');
+const { recordSecurityEvent } = require('../services/securityEvents');
 const bcrypt = require('bcryptjs');
 
 const router = express.Router();
@@ -387,22 +388,23 @@ router.post(
         populate: { path: 'churchId', select: 'name' },
       });
 
-      if (!user) {
-        await spendPasswordCheck(password);
+      // No account, an invited user with no password yet, or a wrong password:
+      // one answer, and one trace naming the email and the client address.
+      const refuse = () => {
+        recordSecurityEvent(req, 'signin.failed', { email, user, statusCode: 401 });
         return res.status(401).json(SIGNIN_REFUSED);
-      }
+      };
 
-      // An invited user who has not set a password yet.
-      if (!user.password) {
+      if (!user || !user.password) {
         await spendPasswordCheck(password);
-        return res.status(401).json(SIGNIN_REFUSED);
+        return refuse();
       }
 
       // No per-account lock: the rate limiter in front of this route limits
       // guessing (middleware/rateLimiter.js). A lock here answered 423 only for
       // real accounts and let a stranger keep the owner out.
       if (!(await user.comparePassword(password))) {
-        return res.status(401).json(SIGNIN_REFUSED);
+        return refuse();
       }
 
       // Generate JWT token using token service
@@ -658,9 +660,10 @@ router.post(
 );
 
 // A reset link for the account with this email, if there is one. Runs after
-// forgot-password has answered.
-async function sendResetLink(email) {
+// forgot-password has answered. Every request leaves a trace, account or not.
+async function sendResetLink(req, email) {
   const user = await User.findOne({ email: emailLookup(email), isActive: true });
+  recordSecurityEvent(req, 'password_reset.requested', { email, user, statusCode: 200 });
   if (!user) return;
 
   const resetToken = crypto.randomBytes(32).toString('hex');
@@ -697,7 +700,7 @@ router.post(
     // The caller never hears of a failure (that would say the account exists),
     // so it has to reach the log, or a broken mail transport looks like a
     // working one.
-    sendResetLink(req.body.email).catch((error) => {
+    sendResetLink(req, req.body.email).catch((error) => {
       logger.error('Failed to send password reset email', { error: error.message });
     });
   }
@@ -762,6 +765,7 @@ router.post(
       await user.save();
       // Whoever ran up this email's failed sign-ins, its owner is back in.
       await clearSigninLimits(req, user.email);
+      recordSecurityEvent(req, 'password_reset.completed', { email: user.email, user, statusCode: 200 });
 
       res.status(200).json({
         success: true,
