@@ -245,45 +245,6 @@ class LoggerService {
     });
   }
 
-  // API request logging
-  request(req, res, duration) {
-    const metadata = {
-      type: 'request',
-      method: req.method,
-      url: req.originalUrl,
-      status: res.statusCode,
-      duration,
-      ip: req.ip,
-      userAgent: req.get('User-Agent'),
-      userId: req.user?._id,
-      timestamp: new Date().toISOString(),
-    };
-
-    const level = res.statusCode >= 400 ? LOG_LEVELS.WARN : LOG_LEVELS.INFO;
-    this.log(
-      level,
-      `${req.method} ${req.originalUrl} ${res.statusCode} ${duration}ms`,
-      metadata
-    );
-  }
-
-  // Express middleware for request logging
-  requestMiddleware() {
-    return (req, res, next) => {
-      const start = Date.now();
-
-      // Override res.end to capture response
-      const originalEnd = res.end;
-      res.end = function (...args) {
-        const duration = Date.now() - start;
-        logger.request(req, res, duration);
-        originalEnd.apply(this, args);
-      };
-
-      next();
-    };
-  }
-
   // Structured query logging
   query(query, params, duration, metadata = {}) {
     this.log(LOG_LEVELS.DEBUG, `QUERY: ${query}`, {

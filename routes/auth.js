@@ -9,6 +9,9 @@ const hierarchicalAuthService = require('../services/hierarchicalAuthService');
 const tokenService = require('../services/tokenService');
 const logger = require('../services/loggerService');
 const { validatePassword } = require('../config/security');
+const { emailLookup } = require('../utils/email');
+const { clearSigninLimits } = require('../middleware/rateLimiter');
+const { recordSecurityEvent } = require('../services/securityEvents');
 const bcrypt = require('bcryptjs');
 
 const router = express.Router();
@@ -195,10 +198,19 @@ router.post(
   }
 );
 
-// GET /api/auth/check-verification-token - Check token validity and password requirement
-router.get('/check-verification-token/:token', async (req, res) => {
+// POST /api/auth/check-verification-token - Check token validity and password requirement.
+// The token comes in the body. It was a GET with the token in the path, and the
+// request log wrote the path, so whoever read the log set the invitee's password.
+router.post('/check-verification-token', [body('token').isString().notEmpty()], async (req, res) => {
   try {
-    const { token } = req.params;
+    if (!validationResult(req).isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid verification token',
+        expired: false,
+      });
+    }
+    const { token } = req.body;
 
     // Find user with matching verification token
     const user = await User.findOne({
@@ -348,10 +360,7 @@ router.post(
 router.post(
   '/signin',
   [
-    body('email')
-      .isEmail()
-      .normalizeEmail()
-      .withMessage('Valid email is required'),
+    body('email').isEmail().withMessage('Valid email is required'),
     body('password')
       .isLength({ min: 6 })
       .withMessage('Password must be at least 6 characters'),
@@ -371,47 +380,32 @@ router.post(
       const { email, password } = req.body;
 
       // Find user and populate team data
-      const user = await User.findOne({ email, isActive: true }).populate({
+      const user = await User.findOne({
+        email: emailLookup(email),
+        isActive: true,
+      }).populate({
         path: 'teamAssignments.teamId',
         populate: { path: 'churchId', select: 'name' },
       });
 
-      if (!user) {
+      // No account, an invited user with no password yet, or a wrong password:
+      // one answer, and one trace naming the email and the client address.
+      const refuse = () => {
+        recordSecurityEvent(req, 'signin.failed', { email, user, statusCode: 401 });
+        return res.status(401).json(SIGNIN_REFUSED);
+      };
+
+      if (!user || !user.password) {
         await spendPasswordCheck(password);
-        return res.status(401).json(SIGNIN_REFUSED);
+        return refuse();
       }
 
-      // Check if account is locked
-      if (user.lockUntil && user.lockUntil > Date.now()) {
-        return res.status(423).json({
-          success: false,
-          message: 'Account temporarily locked. Try again later.',
-        });
+      // No per-account lock: the rate limiter in front of this route limits
+      // guessing (middleware/rateLimiter.js). A lock here answered 423 only for
+      // real accounts and let a stranger keep the owner out.
+      if (!(await user.comparePassword(password))) {
+        return refuse();
       }
-
-      // An invited user who has not set a password yet.
-      if (!user.password) {
-        await spendPasswordCheck(password);
-        return res.status(401).json(SIGNIN_REFUSED);
-      }
-
-      // Check password
-      const isValidPassword = await user.comparePassword(password);
-      if (!isValidPassword) {
-        // Increment failed login attempts
-        user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
-        if (user.failedLoginAttempts >= 5) {
-          user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
-        }
-        await user.save();
-
-        return res.status(401).json(SIGNIN_REFUSED);
-      }
-
-      // Reset failed login attempts on successful login
-      user.failedLoginAttempts = 0;
-      user.lockUntil = null;
-      await user.save();
 
       // Generate JWT token using token service
       const token = tokenService.generateSingleToken(user);
@@ -594,10 +588,7 @@ router.post(
       .trim()
       .isLength({ min: 2 })
       .withMessage('Name must be at least 2 characters'),
-    body('email')
-      .isEmail()
-      .normalizeEmail()
-      .withMessage('Valid email is required'),
+    body('email').isEmail().withMessage('Valid email is required'),
     body('password')
       .isLength({ min: 6 })
       .withMessage('Password must be at least 6 characters'),
@@ -626,7 +617,7 @@ router.post(
       }
 
       // Check if user already exists
-      const existingUser = await User.findOne({ email });
+      const existingUser = await User.findOne({ email: emailLookup(email) });
       if (existingUser) {
         return res.status(400).json({
           success: false,
@@ -668,82 +659,50 @@ router.post(
   }
 );
 
+// A reset link for the account with this email, if there is one. Runs after
+// forgot-password has answered. Every request leaves a trace, account or not.
+async function sendResetLink(req, email) {
+  const user = await User.findOne({ email: emailLookup(email), isActive: true });
+  recordSecurityEvent(req, 'password_reset.requested', { email, user, statusCode: 200 });
+  if (!user) return;
+
+  const resetToken = crypto.randomBytes(32).toString('hex');
+  user.resetPasswordToken = crypto.createHash('sha256').update(resetToken).digest('hex');
+  user.resetPasswordExpires = Date.now() + 60 * 60 * 1000; // 1 hour
+  await user.save();
+  await emailService.sendPasswordResetEmail(user.email, resetToken);
+}
+
 // POST /api/auth/forgot-password - Request password reset
+//
+// Answers before it looks for the account, the same for every email. It used to
+// wait for the token save and the mail only when the account existed, so a real
+// account answered about 300 ms later and the timing told a stranger who has one.
 router.post(
   '/forgot-password',
-  [
-    body('email')
-      .isEmail()
-      .normalizeEmail()
-      .withMessage('Valid email is required'),
-  ],
-  async (req, res) => {
-    try {
-      const errors = validationResult(req);
-      if (!errors.isEmpty()) {
-        return res.status(400).json({
-          success: false,
-          message: 'Validation failed',
-          errors: errors.array(),
-        });
-      }
-
-      const { email } = req.body;
-
-      // Find user by email
-      const user = await User.findOne({ email, isActive: true });
-
-      if (!user) {
-        // Don't reveal if user exists or not for security
-        return res.status(200).json({
-          success: true,
-          message:
-            'If an account with that email exists, a password reset link has been sent.',
-        });
-      }
-
-      // Generate reset token
-      const resetToken = crypto.randomBytes(32).toString('hex');
-      const resetTokenHash = crypto
-        .createHash('sha256')
-        .update(resetToken)
-        .digest('hex');
-
-      // Set reset token and expiration (1 hour)
-      user.resetPasswordToken = resetTokenHash;
-      user.resetPasswordExpires = Date.now() + 60 * 60 * 1000; // 1 hour
-      await user.save();
-
-      // Send password reset email.
-      //
-      // The response stays deliberately vague either way — telling a caller that
-      // sending failed would reveal that the account exists. But the failure has
-      // to reach the logs, or a broken mail transport looks identical to a
-      // working one from every angle available to us.
-      try {
-        await emailService.sendPasswordResetEmail(email, resetToken);
-      } catch (emailError) {
-        logger.error('Failed to send password reset email', {
-          email,
-          error: emailError.message,
-        });
-      }
-
-      res.status(200).json({
-        success: true,
-        message:
-          'If an account with that email exists, a password reset link has been sent.',
-      });
-    } catch (error) {
-      // Forgot password error
-      res.status(500).json({
+  [body('email').isEmail().withMessage('Valid email is required')],
+  (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
         success: false,
-        message: 'Internal server error',
-        ...(process.env.NODE_ENV === 'development'
-          ? { err: error.message }
-          : {}),
+        message: 'Validation failed',
+        errors: errors.array(),
       });
     }
+
+    res.status(200).json({
+      success: true,
+      message:
+        'If an account with that email exists, a password reset link has been sent.',
+    });
+
+    // The caller never hears of a failure (that would say the account exists),
+    // so it has to reach the log, or a broken mail transport looks like a
+    // working one.
+    sendResetLink(req, req.body.email).catch((error) => {
+      logger.error('Failed to send password reset email', { error: error.message });
+    });
   }
 );
 
@@ -804,6 +763,9 @@ router.post(
       user.resetPasswordToken = undefined;
       user.resetPasswordExpires = undefined;
       await user.save();
+      // Whoever ran up this email's failed sign-ins, its owner is back in.
+      await clearSigninLimits(req, user.email);
+      recordSecurityEvent(req, 'password_reset.completed', { email: user.email, user, statusCode: 200 });
 
       res.status(200).json({
         success: true,

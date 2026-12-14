@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { webUrl } = require('../utils/webUrl');
 
 const conferenceSchema = new mongoose.Schema(
   {
@@ -64,7 +65,7 @@ const conferenceSchema = new mongoose.Schema(
         },
       },
       phone: String,
-      website: String,
+      website: webUrl(),
       mailingAddress: {
         street: String,
         city: String,
@@ -144,7 +145,7 @@ const conferenceSchema = new mongoose.Schema(
 
     // Banner image for the conference
     primaryImage: {
-      url: String,
+      url: webUrl(),
       key: String,
       alt: String,
       mediaFileId: {
@@ -237,7 +238,7 @@ conferenceSchema.post('save', async function (doc, next) {
           {
             hierarchyPath: correctPath,
           },
-          { new: false }
+          { new: false, runValidators: true }
         );
         doc.hierarchyPath = correctPath;
       }

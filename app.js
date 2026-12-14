@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const logger = require('./services/loggerService');
 const { rejectQueryOperators } = require('./middleware/rejectQueryOperators');
 const { applyRateLimiters } = require('./middleware/rateLimiter');
+const { markMount, routeOf } = require('./utils/requestRoute');
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -143,10 +144,10 @@ app.use((req, res, next) => {
     const duration = Date.now() - start;
     const logLevel = res.statusCode >= 400 ? 'warn' : 'info';
     logger[logLevel](
-      `[REQUEST] ${req.method} ${req.path} - ${res.statusCode} (${duration}ms)`,
+      `[REQUEST] ${req.method} ${routeOf(req)} - ${res.statusCode} (${duration}ms)`,
       {
         method: req.method,
-        path: req.path,
+        route: routeOf(req),
         statusCode: res.statusCode,
         duration,
       }
@@ -235,7 +236,7 @@ const routes = [
 
 routes.forEach(({ path, handler, name }) => {
   try {
-    app.use(path, handler);
+    app.use(path, markMount(path), handler);
   } catch (error) {
     throw new Error(`Failed to register ${name} routes: ${error.message}`);
   }
@@ -265,12 +266,12 @@ app.use((error, req, res, next) => {
   // A 4xx is a refusal the code meant (AppError 403 "You cannot add this user
   // to the team"), not a crash: every one was logged as an unhandled error.
   if (statusCode >= 500) {
-    logger.error(`[ERROR] Unhandled error in ${req.method} ${req.path}:`, {
+    logger.error(`[ERROR] Unhandled error in ${req.method} ${routeOf(req)}:`, {
       error: error.message,
       stack: error.stack,
     });
   } else {
-    logger.warn(`[REFUSED] ${req.method} ${req.path} ${statusCode}: ${error.message}`);
+    logger.warn(`[REFUSED] ${req.method} ${routeOf(req)} ${statusCode}: ${error.message}`);
   }
 
   res.status(statusCode).json({

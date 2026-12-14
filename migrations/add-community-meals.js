@@ -6,8 +6,7 @@
 const mongoose = require('mongoose');
 require('dns').setServers(['8.8.8.8', '8.8.4.4', '1.1.1.1']);
 
-const MONGO_URI = process.env.MONGO_URI || 
-  'mongodb+srv://adminbem:digitalmission2126@snswcluster.wrvm8i.mongodb.net/adventistcommunityservices?retryWrites=true&w=majority';
+const MONGO_URI = process.env.MONGO_URI;
 
 const MEAL_DATA = [
   { name: 'Albury',         day: 'Saturday',              time: '12:30 PM' },
@@ -35,6 +34,7 @@ const SNSW_CONF_ID = '692fc54d0e9263c33670487b';
 const execute = process.argv.includes('--execute');
 
 async function run() {
+  if (!MONGO_URI) throw new Error('MONGO_URI is not set');
   await mongoose.connect(MONGO_URI);
   const db = mongoose.connection.db;
   const churches = db.collection('churches');

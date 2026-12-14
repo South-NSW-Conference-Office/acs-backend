@@ -377,6 +377,7 @@ roleSchema.statics.createSystemRoles = async function () {
     await this.findOneAndUpdate({ name: roleData.name }, roleData, {
       upsert: true,
       new: true,
+      runValidators: true,
     });
   }
 };
@@ -386,7 +387,11 @@ roleSchema.statics.createSystemRoles = async function () {
 roleSchema.statics.resetSystemRole = function (name) {
   const definition = systemRoleDefinitions().find((role) => role.name === name);
   if (!definition) return null;
-  return this.findOneAndUpdate({ name }, { ...definition, isActive: true }, { new: true });
+  return this.findOneAndUpdate(
+    { name },
+    { ...definition, isActive: true },
+    { new: true, runValidators: true }
+  );
 };
 
 // NEW: Check if role can manage a specific hierarchy level
