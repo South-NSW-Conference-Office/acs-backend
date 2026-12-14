@@ -1182,6 +1182,9 @@ const htmlMailEscaped = {
     return {
       Property(node) {
         if (node.parent.type !== 'ObjectExpression' || node.computed || (node.key.name ?? node.key.value) !== 'html') return;
+        // module.exports = { html } hands out the tag; it is not a mail.
+        const holder = node.parent.parent;
+        if (holder.type === 'AssignmentExpression' && context.sourceCode.getText(holder.left) === 'module.exports') return;
         const value = node.value;
         const tagged = value.type === 'TaggedTemplateExpression' && value.tag.type === 'Identifier' && value.tag.name === 'html';
         if (!tagged && !isStaticString(value)) context.report({ node: value, messageId: 'untagged' });

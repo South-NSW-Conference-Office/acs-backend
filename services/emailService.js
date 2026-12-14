@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 const crypto = require('crypto');
 const logger = require('./loggerService');
+const { html, raw } = require('../utils/html');
 
 class EmailService {
   constructor() {
@@ -42,7 +43,7 @@ class EmailService {
       from: `"${process.env.EMAIL_FROM_NAME}" <${process.env.EMAIL_FROM}>`,
       to: userEmail,
       subject: 'Password Reset Request - Adventist Community Services',
-      html: `
+      html: html`
         <!DOCTYPE html>
         <html lang="en">
         <head>
@@ -185,7 +186,7 @@ class EmailService {
       headers: {
         'X-Entity-Ref-ID': `verify-${verificationToken.slice(0, 12)}`,
       },
-      html: `<!DOCTYPE html>
+      html: html`<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -217,7 +218,7 @@ class EmailService {
               </table>
               <p style="margin:0 0 8px 0;font-size:13px;color:#666;">Or copy and paste this link into your browser:</p>
               <p style="margin:0 0 24px 0;font-size:13px;word-break:break-all;"><a href="${verificationUrl}" style="color:#1a2332;">${verificationUrl}</a></p>
-              ${needsPasswordSetup ? `<p style="margin:0 0 16px 0;line-height:1.6;font-size:14px;">You will be asked to create a password during setup. Choose one with at least 8 characters including upper and lowercase letters, a number, and a special character.</p>` : ''}
+              ${needsPasswordSetup ? raw('<p style="margin:0 0 16px 0;line-height:1.6;font-size:14px;">You will be asked to create a password during setup. Choose one with at least 8 characters including upper and lowercase letters, a number, and a special character.</p>') : ''}
               <p style="margin:0 0 24px 0;line-height:1.6;font-size:14px;"><strong>This link expires in ${expirationHours} hours</strong> (${expirationLabel} AEDT). If it expires, contact your administrator to resend.</p>
               <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;">
               <p style="margin:0 0 4px 0;font-size:13px;color:#666;"><strong>Account details</strong></p>
@@ -275,7 +276,7 @@ If you did not expect this email, please contact your system administrator.
         '"Adventist Community Services Australia" <noreply@acs.org.au>',
       to: user.email,
       subject: 'Welcome to Adventist Community Services Australia',
-      html: `
+      html: html`
         <!DOCTYPE html>
         <html lang="en">
         <head>
@@ -494,10 +495,10 @@ Date: ${submittedDate} AEDT
     }
   }
 
-  // Send confirmation email to user after contact form submission
-  // The address comes from an anonymous form and nobody proved it is the
-  // caller's, so this mail holds only ACS's own words: no name, no subject,
-  // nothing the caller typed. The ACS inbox gets those.
+  // Confirms a contact or volunteer form. The address comes from an anonymous
+  // form and nobody proved it is the caller's, so this mail holds only ACS's
+  // own words: no name, no subject, nothing the caller typed. The ACS inbox
+  // gets those.
   async sendContactFormConfirmation(userEmail, formType) {
     const isVolunteer = formType === 'volunteer';
     const submissionType = isVolunteer ? 'volunteer application' : 'message';
@@ -546,127 +547,6 @@ through our website or contact us directly.
     } catch (error) {
       logger.error('Failed to send contact form confirmation:', error);
       // Don't throw - user confirmation is not critical
-    }
-  }
-
-  // Send organization setup invitation email
-  async sendOrganizationSetupInvitation(user, organization, invitedBy) {
-    const verificationToken = user.emailVerificationToken;
-    const verificationUrl = `${this.getFrontendUrl()}/verify-email?token=${verificationToken}`;
-    const expirationTime = user.emailVerificationExpires;
-    const expirationDays = Math.round(
-      (expirationTime - Date.now()) / (1000 * 60 * 60 * 24)
-    );
-
-    const mailOptions = {
-      from:
-        process.env.EMAIL_FROM ||
-        '"Adventist Community Services Australia" <noreply@acs.org.au>',
-      to: user.email,
-      subject: `Admin Invitation - ${organization.name} - Adventist Community Services`,
-      html: `
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>Organization Admin Invitation</title>
-          <style>
-            body {
-              font-family: Arial, sans-serif;
-              line-height: 1.6;
-              color: #333;
-              max-width: 600px;
-              margin: 0 auto;
-              padding: 20px;
-            }
-          </style>
-        </head>
-        <body>
-          <h1>Welcome to Adventist Community Services!</h1>
-          <h2>You've been invited to be an administrator</h2>
-          
-          <p>Hello ${user.name},</p>
-          
-          <p>${invitedBy.name} has invited you to be an administrator for <strong>${organization.name}</strong>.</p>
-          
-          <h3>Organization Details:</h3>
-          <p>
-            <strong>Name:</strong> ${organization.name}<br>
-            <strong>Type:</strong> ${organization.type.charAt(0).toUpperCase() + organization.type.slice(1)}<br>
-            <strong>Your Role:</strong> Administrator
-          </p>
-          
-          <h3>Administrator Privileges:</h3>
-          <p>As an administrator, you will be able to:</p>
-          <ul>
-            <li>Manage users and their permissions</li>
-            <li>Create and manage sub-organizations</li>
-            <li>Access administrative features and reports</li>
-            <li>Configure organization settings</li>
-          </ul>
-          
-          <h3>Getting Started:</h3>
-          <p>To set up your account, please click the following link:</p>
-          
-          <p><a href="${verificationUrl}">${verificationUrl}</a></p>
-          
-          <p><strong>IMPORTANT SECURITY NOTICE:</strong></p>
-          <p>This invitation link will expire in ${expirationDays} days for security reasons. After clicking the link, you'll be asked to create a secure password for your account.</p>
-          
-          <p>If you have any questions or need assistance, please contact ${invitedBy.name} or your system administrator.</p>
-          
-          <p>Best regards,<br>
-          Adventist Community Services Team</p>
-          
-          <hr>
-          
-          <p><small>© ${new Date().getFullYear()} Adventist Community Services. All rights reserved.</small></p>
-          <p><small>This invitation was sent by ${invitedBy.name} (${invitedBy.email})</small></p>
-        </body>
-        </html>
-      `,
-      text: `
-Welcome to Adventist Community Services!
-
-Hello ${user.name},
-
-${invitedBy.name} has invited you to be an administrator for ${organization.name}.
-
-ORGANIZATION DETAILS:
-- Name: ${organization.name}
-- Type: ${organization.type.charAt(0).toUpperCase() + organization.type.slice(1)}
-- Your Role: Administrator
-
-As an administrator, you will be able to:
-- Manage users and their permissions
-- Create and manage sub-organizations
-- Access administrative features and reports
-- Configure organization settings
-
-TO GET STARTED:
-Click the following link to set up your account and create your password:
-${verificationUrl}
-
-IMPORTANT: This invitation link will expire in ${expirationDays} days for security reasons.
-
-If you have any questions or need assistance, please contact ${invitedBy.name} or your system administrator.
-
-Best regards,
-Adventist Community Services Team
-
----
-This invitation was sent by ${invitedBy.name} (${invitedBy.email})
-© ${new Date().getFullYear()} Adventist Community Services. All rights reserved.
-      `,
-    };
-
-    try {
-      const info = await this.transporter.sendMail(mailOptions);
-      return { success: true, messageId: info.messageId };
-    } catch (error) {
-      logger.error('Failed to send organization setup invitation:', error);
-      throw new Error('Failed to send invitation email');
     }
   }
 }

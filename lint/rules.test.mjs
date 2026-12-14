@@ -537,12 +537,15 @@ run(
     "const mail = { html: html`<p>${needsPasswordSetup ? raw('<p>Choose a password.</p>') : ''}</p>` };",
     // Fixed markup needs no tag.
     "const mail = { html: '<p>Thank you.</p>' }; const other = { html: `<p>Thank you.</p>` };",
+    // utils/html.js hands the tag out.
+    'module.exports = { html, raw };',
   ],
   [
     // services/emailService.js before the fix
     ['const mail = { to: user.email, html: `<p>Hello ${user.name},</p>` };', 1],
     ["const mail = { html: '<p>Hello ' + user.name + '</p>' };", 1],
     ['const mail = { html: body };', 1],
+    ['const html = `<p>${user.name}</p>`; send({ to, html });', 1],
     // Another tag escapes nothing.
     ['const mail = { html: String.raw`<p>${user.name}</p>` };', 1],
     // raw() of anything but fixed markup.
