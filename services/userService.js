@@ -9,6 +9,7 @@ const {
 } = require('../middleware/errorHandler');
 const emailService = require('./emailService');
 const logger = require('./loggerService');
+const { emailLookup } = require('../utils/email');
 
 class UserService {
   // Create new user - TEAM-CENTRIC (preserves invitation system)
@@ -31,7 +32,7 @@ class UserService {
       } = userData;
 
       // Check if user already exists
-      const existingUser = await User.findOne({ email });
+      const existingUser = await User.findOne({ email: emailLookup(email) });
       if (existingUser) {
         throw new ConflictError('User with this email already exists');
       }

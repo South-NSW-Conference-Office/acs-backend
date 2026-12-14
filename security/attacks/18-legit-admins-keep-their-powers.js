@@ -98,7 +98,7 @@ run('18 controls: legitimate admins keep their powers', async (ctx, r) => {
   });
   const mail = ctx.sent.find((m) => m.to === 'invitee@test.invalid');
   const inviteToken = /verify-email\?token=([a-f0-9]+)/.exec(mail?.html || '')?.[1];
-  const check = await ctx.agent.get(`/api/auth/check-verification-token/${inviteToken}`);
+  const check = await ctx.agent.post('/api/auth/check-verification-token').send({ token: inviteToken });
   const setPw = await ctx.agent.post('/api/auth/verify-email-and-set-password').send({ token: inviteToken, password: 'Invitee!Passw0rd#2026' });
   const inviteeIn = await ctx.agent.post('/api/auth/signin').send({ email: 'invitee@test.invalid', password: 'Invitee!Passw0rd#2026' });
   r.step('invitee opens the emailed link, sets a password and signs in',

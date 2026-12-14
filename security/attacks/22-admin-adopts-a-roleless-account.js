@@ -33,7 +33,7 @@ run('22 a church admin adopts a role-less account made in another union, then ta
     `HTTP ${edit.status}; stored email=${(await User.findById(id))?.email}`, 'HTTP 403', edit.status === 200);
 
   await ctx.agent.post('/api/auth/forgot-password').send({ email: 'mine@attacker.invalid' });
-  const mail = ctx.sent.find((m) => m.to === 'mine@attacker.invalid');
+  const mail = await ctx.mailTo('mine@attacker.invalid');
   const token = /reset-password\?token=([a-f0-9]+)/.exec(mail?.html || '')?.[1];
   const reset = token ? await ctx.agent.post('/api/auth/reset-password').send({ token, password: 'Taken!0ver#Passw0rd26' }) : { status: 'no mail' };
   const signin = await ctx.agent.post('/api/auth/signin').send({ email: 'mine@attacker.invalid', password: 'Taken!0ver#Passw0rd26' });

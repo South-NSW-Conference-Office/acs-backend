@@ -13,6 +13,7 @@ const { AppError } = require('../middleware/errorHandler');
 const { isObjectIdHex } = require('../utils/objectId');
 const { validatePassword } = require('../config/security');
 const { TEAM_ROLES, activeMembersOf } = require('../utils/teamRoles');
+const { emailLookup } = require('../utils/email');
 
 const router = express.Router();
 
@@ -1023,7 +1024,7 @@ router.put(
       // If email is being updated, check if it's already taken
       if (updates.email) {
         const existingUser = await User.findOne({
-          email: updates.email,
+          email: emailLookup(updates.email),
           _id: { $ne: userId },
         });
         if (existingUser) {

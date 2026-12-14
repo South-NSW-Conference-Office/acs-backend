@@ -483,3 +483,59 @@ run(
     ["const Role = require('../models/Role'); const def = Role.defaultRoles.find((d) => d.name === name);", 1],
   ]
 );
+
+run(
+  'secret-not-in-url',
+  [
+    // routes/auth.js after the fix
+    "router.post('/check-verification-token', [body('token').isString().notEmpty()], handler);",
+    "router.get('/:userId', handler); router.put('/:teamId/members/:userId', handler);",
+    'const { token } = req.body; const page = req.query.page;',
+  ],
+  [
+    // routes/auth.js before the fix
+    ["router.get('/check-verification-token/:token', async (req, res) => {});", 1],
+    ["router.post('/reset/:resetToken', handler);", 1],
+    ['const token = req.query.token;', 1],
+  ]
+);
+
+run(
+  'log-route-not-url',
+  [
+    // app.js after the fix
+    'logger[logLevel](`[REQUEST] ${req.method} ${routeOf(req)} - ${res.statusCode}`, { route: routeOf(req) });',
+    "logger.warn(`[REFUSED] ${req.method} ${routeOf(req)} ${statusCode}`);",
+    // An answer to the caller is not a log line.
+    "res.status(404).json({ success: false, message: 'Route not found', path: req.path });",
+    "if (req.path.startsWith('/api/health')) return next();",
+  ],
+  [
+    // app.js before the fix
+    ['logger[logLevel](`[REQUEST] ${req.method} ${req.path} - ${res.statusCode}`, { method: req.method, path: req.path });', 2],
+    ['logger.error(`[ERROR] Unhandled error in ${req.method} ${req.path}:`, { error: error.message });', 1],
+    // services/loggerService.js request() before the fix
+    ['this.log(level, `${req.method} ${req.originalUrl} ${res.statusCode}`, metadata);', 1],
+    ['console.log(req.url);', 1],
+  ]
+);
+
+run(
+  'email-one-form',
+  [
+    // routes/auth.js and services/userService.js after the fix
+    "body('email').isEmail().withMessage('Valid email is required');",
+    'const user = User.findOne({ email: emailLookup(email), isActive: true });',
+    'const taken = User.findOne({ email: emailLookup(updates.email), _id: { $ne: userId } });',
+    // Not a User query.
+    'const contact = Church.findOne({ email });',
+  ],
+  [
+    // routes/auth.js before the fix
+    ["body('email').isEmail().normalizeEmail().withMessage('Valid email is required');", 1],
+    ['const user = User.findOne({ email, isActive: true }).populate(path);', 1],
+    // routes/users.js and services/userService.js before the fix
+    ['const existingUser = User.findOne({ email: updates.email, _id: { $ne: userId } });', 1],
+    ['const twin = User.exists({ email: req.body.email.toLowerCase() });', 1],
+  ]
+);

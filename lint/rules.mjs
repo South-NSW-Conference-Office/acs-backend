@@ -1090,6 +1090,125 @@ const memberExists = {
   },
 };
 
+// The admin panel checked an invitation with
+// GET /api/auth/check-verification-token/:token, and app.js logged every
+// request's req.path, so each invitation token landed in logs/app.log and whoever
+// read it set the invitee's password. A URL ends up in logs, browser history and
+// proxies: a secret goes in the request body. And a log line names the route
+// (routeOf(req), utils/requestRoute.js), never the URL.
+const SECRET_NAME = /token|secret|password/i;
+const URL_PARTS = new Set(['path', 'url', 'originalUrl']);
+const LOG_METHODS = new Set(['log', 'info', 'warn', 'error', 'debug', 'verbose', 'security', 'audit']);
+const isRequest = (node) => node?.type === 'Identifier' && /^req(uest)?$/.test(node.name);
+
+// logger.warn(...), logger[level](...), console.log(...), this.log(...) in loggerService.
+const isLogCall = (node) => {
+  if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression') return false;
+  const { object } = node.callee;
+  if (object.type === 'Identifier' && ['logger', 'console'].includes(object.name)) return true;
+  return object.type === 'ThisExpression' && LOG_METHODS.has(propertyName(node.callee));
+};
+
+const secretNotInUrl = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-auth)', 'A secret travels in the request body, never in the URL path or query.'),
+    messages: {
+      path: "':{{param}}' puts a secret in the URL, and URLs are logged. Take it from the body: router.post('{{base}}', ...) with req.body.{{param}}.",
+      query: "req.query.{{param}} puts a secret in the URL, and URLs are logged. Take it from the body.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (node.callee.type !== 'MemberExpression' || !ROUTE_METHODS.has(calleeName(node))) return;
+        const routePath = stringValue(node.arguments[0]);
+        if (!routePath) return;
+        for (const [, param] of routePath.matchAll(/:(\w+)/g)) {
+          if (!SECRET_NAME.test(param)) continue;
+          const base = routePath.slice(0, routePath.indexOf(`:${param}`)).replace(/\/$/, '');
+          context.report({ node: node.arguments[0], messageId: 'path', data: { param, base } });
+        }
+      },
+      MemberExpression(node) {
+        const param = propertyName(node);
+        if (typeof param !== 'string' || !SECRET_NAME.test(param)) return;
+        if (node.object.type === 'MemberExpression' && propertyName(node.object) === 'query' && isRequest(node.object.object)) {
+          context.report({ node, messageId: 'query', data: { param } });
+        }
+      },
+    };
+  },
+};
+
+const logRouteNotUrl = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-auth)', 'A log line names the route a request matched, never its URL.'),
+    messages: {
+      url: 'req.{{part}} is the URL as sent, and a URL can carry a secret (an invitation token did). Log routeOf(req) from utils/requestRoute.js.',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      MemberExpression(node) {
+        const part = propertyName(node);
+        if (!URL_PARTS.has(part) || !isRequest(node.object)) return;
+        if (context.sourceCode.getAncestors(node).some(isLogCall)) {
+          context.report({ node, messageId: 'url', data: { part } });
+        }
+      },
+    };
+  },
+};
+
+// Sign-in, register and forgot-password ran express-validator's normalizeEmail(),
+// which strips Gmail dots and +tags, while POST /api/users stored the address as
+// typed: an admin created as first.last@gmail.com could never sign in. And the
+// limiters keyed on the address as typed, so victim+1@, victim+2@ ... each mailed
+// the same person past the reset limit. utils/email.js holds the one form.
+const USER_QUERIES = new Set([
+  'find', 'findOne', 'exists', 'countDocuments', 'findOneAndUpdate', 'findOneAndDelete',
+  'updateOne', 'updateMany', 'deleteOne', 'deleteMany', 'where',
+]);
+
+const emailOneForm = {
+  meta: {
+    type: 'problem',
+    docs: doc('pending (fix/owasp-auth)', 'An email is stored and looked up in one form, utils/email.js.'),
+    messages: {
+      normalize:
+        'normalizeEmail() strips Gmail dots and +tags, so the account stored as typed is not found. Look the user up with emailLookup(email); key a rate limit with emailBucket(email) (utils/email.js).',
+      lookup:
+        'Find a user by email with { email: emailLookup(email) } (utils/email.js). It also finds rows stored in the old stripped form, so no second account is made for one mailbox.',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (calleeName(node) === 'normalizeEmail') {
+          context.report({ node, messageId: 'normalize' });
+          return;
+        }
+        const callee = node.callee;
+        if (callee.type !== 'MemberExpression' || !USER_QUERIES.has(calleeName(node))) return;
+        if (callee.object.type !== 'Identifier' || callee.object.name !== 'User') return;
+        const filter = node.arguments[0];
+        if (filter?.type !== 'ObjectExpression') return;
+        for (const property of filter.properties) {
+          if (property.type !== 'Property' || keyName(property.key) !== 'email') continue;
+          const value = property.value;
+          if (value.type === 'CallExpression' && calleeName(value) === 'emailLookup') continue;
+          context.report({ node: property, messageId: 'lookup' });
+        }
+      },
+    };
+  },
+};
+
 export const plugin = {
   meta: { name: 'eslint-plugin-acs', version: '1.0.0' },
   rules: {
@@ -1114,6 +1233,9 @@ export const plugin = {
     'team-row-elem-match': teamRowElemMatch,
     'team-roles-one-list': teamRolesOneList,
     'member-exists': memberExists,
+    'secret-not-in-url': secretNotInUrl,
+    'log-route-not-url': logRouteNotUrl,
+    'email-one-form': emailOneForm,
   },
 };
 

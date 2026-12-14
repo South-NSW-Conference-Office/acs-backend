@@ -131,13 +131,24 @@ async function boot() {
     delete: (url) => agent.delete(url).set('Authorization', `Bearer ${token}`),
   });
 
+  // The last mail to `to` sent after sent[since]. Waits up to 3 s: forgot-password
+  // answers first and mails after.
+  const mailTo = async (to, since = 0) => {
+    for (let waited = 0; waited < 3000; waited += 20) {
+      const mail = sent.slice(since).filter((m) => m.to === to).pop();
+      if (mail) return mail;
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    return undefined;
+  };
+
   const stop = async () => {
     await mongoose.disconnect();
     await mongod.stop();
   };
 
   return {
-    app, agent, login, as, stop, sent, roles, PASSWORD,
+    app, agent, login, as, stop, sent, mailTo, roles, PASSWORD,
     models: { User, Role, Union, Conference, Church, Team },
     orgs: { unionA, unionB, confA1, confA2, confB1, churchA1x, churchA1y, churchA2x, churchB1x, teamA1x, teamA1y, teamB1x },
     users: { superAdmin, unionAdminA, confAdminA1, confAdminB1, churchAdminA1x, churchAdminA1y, churchAdminB1x, churchViewerA1x, teamMemberA1x, teamLeaderA1x, nobody },
