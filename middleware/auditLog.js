@@ -201,7 +201,9 @@ async function logAuditEntry({
       targetResource,
       targetId,
       statusCode: res.statusCode,
-      ipAddress: getClientIp(req),
+      // Never the forwarding header as typed: req.ip trusts it only as far
+      // as app.js's 'trust proxy' does.
+      ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
       requestBody:
         Object.keys(sanitizedBody).length > 0 ? sanitizedBody : undefined,
@@ -272,19 +274,6 @@ function sanitizeObject(obj, sensitiveFields) {
   }
 
   return sanitized;
-}
-
-/**
- * Get client IP address
- */
-function getClientIp(req) {
-  return (
-    req.headers['x-forwarded-for']?.split(',')[0] ||
-    req.headers['x-real-ip'] ||
-    req.connection?.remoteAddress ||
-    req.socket?.remoteAddress ||
-    req.ip
-  );
 }
 
 module.exports = {

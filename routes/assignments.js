@@ -5,11 +5,14 @@ const UniversalAssignmentService = require('../services/universalAssignmentServi
 const authorizationService = require('../services/authorizationService');
 const Team = require('../models/Team');
 const { authenticateToken } = require('../middleware/auth');
+const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const { NotFoundError } = require('../middleware/errorHandler');
 const { TEAM_ROLES } = require('../utils/teamRoles');
 
 // Middleware to ensure user is authenticated
 router.use(authenticateToken);
+// Every write here is audited: who, what, and from which address.
+router.use(auditLog());
 
 // Whether the caller may read this user (authorizationService.canActOnUser),
 // as GET /api/users/:id decides. These routes called canAccessUser, which does

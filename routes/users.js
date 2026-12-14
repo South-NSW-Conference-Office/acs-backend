@@ -7,6 +7,7 @@ const Conference = require('../models/Conference');
 const Church = require('../models/Church');
 const UserService = require('../services/userService');
 const { authenticateToken, authorize } = require('../middleware/auth');
+const { auditLogMiddleware: auditLog } = require('../middleware/auditLog');
 const authorizationService = require('../services/authorizationService');
 const secureQueryBuilder = require('../utils/secureQueryBuilder');
 const { AppError } = require('../middleware/errorHandler');
@@ -169,6 +170,8 @@ async function deriveHierarchicalAssignments(user) {
 
 // Apply authentication to all routes
 router.use(authenticateToken);
+// Every write here is audited: who, what, and from which address.
+router.use(auditLog());
 
 // GET /api/users - Get all users with pagination
 router.get(
