@@ -53,7 +53,12 @@ The Adventist Community Services API. Express and Mongoose, plain CommonJS JavaS
 | Sign-in and the super-admin gate (`authenticateToken`, `requireSuperAdmin`) live in `middleware/auth.js` only                                    | `acs/auth-middleware-from-auth-js`, `appLoads.test.js`                  |
 | `.gitignore` never hides tests                                                                                                                   | `checks.mjs tests-tracked`                                              |
 | The next merge never cancels a running deploy                                                                                                    | `checks.mjs deploy-never-cancels`                                       |
-| Workflows that can run on morpheus hold no secrets, deploy environment or write access                                                           | `checks.mjs ci-runner-safe`                                             |
+| Workflows that can run on morpheus hold no secrets (in any syntax), credential variables, deploy environment or write access                      | `checks.mjs ci-runner-safe`                                             |
+| A job that publishes or deploys production runs only from `main` | `checks.mjs production-from-main` |
+| Third-party actions are pinned to a commit, with the tag in a comment | `checks.mjs actions-pinned` |
+| A Dockerfile copies `package-lock.json` and installs with `npm ci` | `checks.mjs dockerfile-uses-lock` |
+| No tracked file holds a database or mail password; read addresses from the environment | `checks.mjs no-inline-passwords` |
+| The release bot merges only a release PR it opened, from this repo, whose head is on `staging` | `lint/release-to-main.test.mjs` |
 | Every rule and check fails on its bug                                                                                                            | `npm run test:guards`                                                   |
 | Prettier formatting                                                                                                                              | Nothing yet. `format:check` fails on old files, see `lint/BUG-RULES.md` |
 
