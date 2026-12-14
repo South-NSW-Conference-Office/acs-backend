@@ -287,45 +287,7 @@ function getClientIp(req) {
   );
 }
 
-/**
- * Query audit logs with filters
- */
-async function queryAuditLogs(filters = {}) {
-  const {
-    userId,
-    action,
-    targetResource,
-    targetId,
-    startDate,
-    endDate,
-    limit = 100,
-    skip = 0,
-  } = filters;
-
-  const query = {};
-
-  if (userId) query.userId = userId;
-  if (action) query.action = new RegExp(action, 'i');
-  if (targetResource) query.targetResource = targetResource;
-  if (targetId) query.targetId = targetId;
-
-  if (startDate || endDate) {
-    query.createdAt = {};
-    if (startDate) query.createdAt.$gte = startDate;
-    if (endDate) query.createdAt.$lte = endDate;
-  }
-
-  return AuditLog.find(query)
-    .populate('userId', 'name email')
-    .populate('organizationContext', 'name type')
-    .sort({ createdAt: -1 })
-    .limit(limit)
-    .skip(skip)
-    .lean();
-}
-
 module.exports = {
   auditLogMiddleware,
   AuditLog,
-  queryAuditLogs,
 };
