@@ -51,6 +51,12 @@ The Adventist Community Services API. Express and Mongoose, plain CommonJS JavaS
 | A system-wide catalogue (team types, service types, permissions, site pages, testimonies) is never written on a branch-scoped permission; site pages change only for a super admin or through a union or conference assignment | `acs/catalogue-write-not-branch-scoped`, `sitePagesWriters.test.js` |
 | Putting a user in a team asks `authorizationService.canAddToTeam`; a user with no role is only for the admin who left them so (`unassignedBy`); `GET /api/users` lists exactly whom `GET /api/users/:id` shows | `acs/team-row-needs-can-add-to-team`, `userAuthority.test.js`, `userListMatchesRead.test.js` |
 | Sign-in and the super-admin gate (`authenticateToken`, `requireSuperAdmin`) live in `middleware/auth.js` only                                    | `acs/auth-middleware-from-auth-js`, `appLoads.test.js`                  |
+| A token or password goes in the request body, never in a route path or query string | `acs/secret-not-in-url` |
+| Request and error logs name the route pattern (`routeOf(req)`, `utils/requestRoute.js`), never the URL | `acs/log-route-not-url` |
+| An email has one stored form (trimmed, lowercased, by the User model); look it up with `emailLookup` and key limits with `emailBucket` (`utils/email.js`), never `normalizeEmail` | `acs/email-one-form` |
+| Sign-in and forgot-password answer the same, at the same moment, for any email; guessing is limited by the rate limiter alone, never an account lock | `signinOneAnswer.test.js`, `signinLimits.test.js`, `forgotPasswordAnswersFirst.test.js` |
+| Every endpoint that sends mail without sign-in has a rate limit | `contactLimits.test.js`, `rateLimitersRun.test.js` |
+| Failed sign-ins, limiter refusals and password resets leave a WARN line and an audit entry with the email and `req.ip` (`recordSecurityEvent`) | `authEventsLogged.test.js` |
 | `.gitignore` never hides tests                                                                                                                   | `checks.mjs tests-tracked`                                              |
 | The next merge never cancels a running deploy                                                                                                    | `checks.mjs deploy-never-cancels`                                       |
 | Workflows that can run on morpheus hold no secrets, deploy environment or write access                                                           | `checks.mjs ci-runner-safe`                                             |
