@@ -48,6 +48,9 @@ env:
 jobs:
   build-and-push:
     name: Build & push (arm64)
+    # "Run workflow" on another branch must not publish that branch as :latest
+    # (lint/checks.mjs production-from-main).
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout repository
@@ -89,7 +92,7 @@ jobs:
   deploy-backend:
     name: Deploy backend on morpheus (pull-only)
     # Stops once production is on Google, so a release never restarts the old copy.
-    if: vars.ACS_PRODUCTION_HOST != 'gcp'
+    if: github.ref == 'refs/heads/main' && vars.ACS_PRODUCTION_HOST != 'gcp'
     needs: build-and-push
     runs-on: [self-hosted, morpheus]
     steps:
